@@ -58,8 +58,8 @@ function unavailableMailProvider(message?: string, warningMode?: string): MailPr
 }
 
 function contentFor(message: Mail) {
-  if (message.kind === "invitation") return { subject: `You’re invited to ${message.company ?? "Marginwood"}`, text: `You have been invited to ${message.company ?? "a Marginwood workspace"}. Accept the invitation: ${message.url}` };
-  if (message.kind === "password-reset") return { subject: "Reset your Marginwood password", text: `Use this link to reset your password: ${message.url}` };
+  if (message.kind === "invitation") return { subject: `You’re invited to ${message.company ?? "Gather"}`, text: `You have been invited to ${message.company ?? "a Gather workspace"}. Accept the invitation: ${message.url}` };
+  if (message.kind === "password-reset") return { subject: "Reset your Gather password", text: `Use this link to reset your password: ${message.url}` };
   if (message.kind === "mention") return { subject: `You were mentioned on ${message.pageTitle ?? "a page"}`, text: `You were mentioned on “${message.pageTitle ?? "a page"}”${message.company ? ` in ${message.company}` : ""}. View it here: ${message.url}` };
   return { subject: `A page is due for review: ${message.pageTitle ?? "Untitled"}`, text: `The page “${message.pageTitle ?? "Untitled"}”${message.company ? ` in ${message.company}` : ""} is due for review. Open it here: ${message.url}` };
 }
