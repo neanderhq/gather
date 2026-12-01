@@ -25,6 +25,9 @@ async function main() {
   assert.ok(["127.0.0.1","localhost"].includes(new URL(database).hostname), "Use an explicitly disposable loopback database");
   const configured=new URL(process.env.NEANDER_TEMPLATE_TEST_ORIGIN || process.env.APP_URL || "http://127.0.0.1:8080");
   assert.ok(["127.0.0.1","localhost"].includes(configured.hostname));
+  // The private publisher starts with a clean runner, not app CI's browser cache.
+  console.info("Provisioning pinned Playwright Chromium for template verification.");
+  await exec("pnpm",["exec","playwright","install","--with-deps","chromium"],{timeout:300000,maxBuffer:4*1024*1024});
   const directory=await mkdtemp(join(tmpdir(),"pages-image-check-"));
   const name="pages-image-check-"+randomUUID().slice(0,12), contexts=[];
   const db=new Client({connectionString:database});await db.connect();
@@ -36,7 +39,7 @@ async function main() {
       await delay(500);
     }
     const logs=await exec("docker",["logs","--tail","30",name]);
-    throw new Error("Pages image did not become ready: "+logs.stdout+logs.stderr);
+    throw new Error("Marginwood image did not become ready: "+logs.stdout+logs.stderr);
   }
   async function seed() {
     await exec("pnpm",["db:seed"],{timeout:120000,maxBuffer:1024*1024});
@@ -89,12 +92,12 @@ async function main() {
     await json(await outsider.get(base),404);
     const markdown=await admin.get(`${base}/${welcome.id}/export-markdown`);assert.equal(markdown.status(),200);assert.match(await markdown.text(),/pages:page-title/);
     const snapshot=await json(await admin.post(`${base}/${welcome.id}/public-snapshot`,{data:{}}));assert.equal(new URL(snapshot.url).origin,origin);
-    const publicView=await anonymous.get(snapshot.url);assert.equal(publicView.status(),200);assert.match(await publicView.text(),/Welcome to Pages/);
+    const publicView=await anonymous.get(snapshot.url);assert.equal(publicView.status(),200);assert.match(await publicView.text(),/Welcome to Marginwood/);
     await json(await admin.delete(`${base}/${welcome.id}/public-snapshot`,{data:{}}));assert.equal((await anonymous.get(snapshot.url)).status(),404);
     browser=await chromium.launch();
     const context=await browser.newContext({viewport:{width:1500,height:1000},ignoreHTTPSErrors:true,storageState:await admin.storageState()});
     const page=await context.newPage();page.setDefaultTimeout(20000);
-    await page.goto(origin);assert.match(await page.title(),/Pages/);
+    await page.goto(origin);assert.match(await page.title(),/Marginwood/);
     await page.getByRole("heading",{name:demo.companyName,exact:true}).waitFor();
     await page.waitForFunction(()=>!document.body.textContent.includes("Loading pages…"));
     await page.getByRole("button",{name:"New page",exact:true}).last().waitFor();
@@ -121,7 +124,7 @@ async function main() {
     await seed();await exec("docker",["restart",name],{timeout:60000});await ready();
     assert.match(JSON.stringify((await json(await admin.get(`${base}/${welcome.id}`))).page.content),/Verified persistent template edit/);
     assert.deepEqual((await db.query("SELECT id,password FROM auth_accounts WHERE user_id=ANY($1::text[]) ORDER BY id",[demo.users.map(person=>person.id)])).rows,hashes);
-    console.info("PASS: real Pages production image/PostgreSQL/TLS browser, three roles, private-page/workspace/Origin enforcement, optional mail, public snapshot/export, repeatable seed and persistent edit across restart.");
+    console.info("PASS: real Marginwood production image/PostgreSQL/TLS browser, three roles, private-page/workspace/Origin enforcement, optional mail, public snapshot/export, repeatable seed and persistent edit across restart.");
   } finally {
     await browser?.close();for(const context of contexts)await context.dispose();
     if(started)await exec("docker",["rm","--force",name],{timeout:30000}).catch(()=>{});

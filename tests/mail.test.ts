@@ -10,7 +10,7 @@ test("Resend configuration stays server-side and sends a stable, idempotent text
     requestUrl = String(input); request = init; return new Response(null, { status: 202 });
   };
   try {
-    const configured = createMailProviderFromEnvironment("production", { EMAIL_PROVIDER: "resend", RESEND_API_KEY: "server-only-key", EMAIL_FROM: "Pages <pages@example.test>" });
+    const configured = createMailProviderFromEnvironment("production", { EMAIL_PROVIDER: "resend", RESEND_API_KEY: "server-only-key", EMAIL_FROM: "Marginwood <pages@example.test>" });
     assert.equal(configured.kind, "delivery");
     await configured.send({ to: "person@example.test", kind: "mention", company: "Design", pageTitle: "Roadmap", url: "https://wiki.example.test/p/page", idempotencyKey: "notification-123" });
     assert.equal(requestUrl, "https://api.resend.com/emails");
@@ -18,7 +18,7 @@ test("Resend configuration stays server-side and sends a stable, idempotent text
     assert.equal(headers.get("Authorization"), "Bearer server-only-key");
     assert.equal(headers.get("Idempotency-Key"), "notification-123");
     assert.deepEqual(JSON.parse(String(request?.body)), {
-      from: "Pages <pages@example.test>", to: ["person@example.test"], subject: "You were mentioned on Roadmap",
+      from: "Marginwood <pages@example.test>", to: ["person@example.test"], subject: "You were mentioned on Roadmap",
       text: "You were mentioned on “Roadmap” in Design. View it here: https://wiki.example.test/p/page",
     });
   } finally {
@@ -57,7 +57,7 @@ test("production missing-credential fallback sends nothing, logs safe metadata, 
       {},
       { EMAIL_PROVIDER: "console" },
       { EMAIL_PROVIDER: "resend", RESEND_API_KEY: "server-resend-secret" },
-      { EMAIL_PROVIDER: "resend", EMAIL_FROM: "Pages <pages@example.test>" },
+      { EMAIL_PROVIDER: "resend", EMAIL_FROM: "Marginwood <pages@example.test>" },
     ];
     const message = {
       to: sensitiveValues[0], kind: "password-reset" as const, url: sensitiveValues[1], company: sensitiveValues[3],

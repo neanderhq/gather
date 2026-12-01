@@ -26,8 +26,8 @@ def main():
         require(not (ROOT / filename).exists(), 'Clone policy does not use CODEOWNERS routing')
     project = json.loads((ROOT / 'project.json').read_text())
     package = json.loads((ROOT / 'package.json').read_text())
-    require(project['schemaVersion'] == 1 and project['slug'] == 'pages', 'Unknown project identity')
-    require(project['name'] == 'Pages' and package['name'] == 'pages', 'Keep the Pages application identity')
+    require(project['schemaVersion'] == 1 and project['slug'] == 'marginwood', 'Unknown project identity')
+    require(project['name'] == 'Marginwood' and package['name'] == 'marginwood', 'Keep the Marginwood application identity')
     require(project['repositoryVisibility'] == 'public', 'Template source must be public')
     require('MIT License' in (ROOT / 'LICENSE').read_text(), 'Preserve the MIT license')
     require(not (ROOT / 'init').exists() and not (ROOT / '.vscode').exists(), 'Unexpected executable startup/editor automation')
@@ -72,7 +72,7 @@ def main():
     require('schedule' in checks['on'], 'Keep daily runtime scanning')
     bot = yaml.load((ROOT / '.github/dependabot.yml').read_text(), Loader=yaml.BaseLoader)
     require(all('reviewers' not in update for update in bot['updates']), 'Do not add automatic reviewer routing')
-    print('Repository contract passed: Pages')
+    print('Repository contract passed: Marginwood')
 
 
 if __name__ == '__main__':
