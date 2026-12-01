@@ -55,10 +55,14 @@ async function visibleNotifications(db: Db, companyId: string, userId: string) {
 
 async function deliverNotificationEmail(db: Db, mail: MailProvider, origin: string, companyId: string, id: string, recipientId: string, now = new Date()) {
   const staleBefore = new Date(now.getTime() - 5 * 60_000);
-  const [claimed] = await db.update(notifications).set({ emailStatus: "sending", emailError: null, emailAttempts: sql`${notifications.emailAttempts} + 1`, emailAttemptedAt: now })
+  const [claimed] = await db.update(notifications).set({
+    emailStatus: "sending", emailError: null, emailAttempts: sql`${notifications.emailAttempts} + 1`, emailAttemptedAt: now,
+    // A prior delivery may have accepted the original body under this idempotency key.
+    emailLegacyText: sql`coalesce(${notifications.emailLegacyText}, ${notifications.emailAttempts} > 0)`,
+  })
     .where(and(eq(notifications.companyId, companyId), eq(notifications.id, id), eq(notifications.recipientId, recipientId),
       or(inArray(notifications.emailStatus, ["pending", "failed", "unavailable"]), and(eq(notifications.emailStatus, "sending"), lt(notifications.emailAttemptedAt, staleBefore)))))
-    .returning({ id: notifications.id, kind: notifications.kind, pageId: notifications.pageId });
+    .returning({ id: notifications.id, kind: notifications.kind, pageId: notifications.pageId, emailLegacyText: notifications.emailLegacyText });
   if (!claimed) return db.select({ emailStatus: notifications.emailStatus, emailError: notifications.emailError }).from(notifications)
     .where(and(eq(notifications.companyId, companyId), eq(notifications.id, id), eq(notifications.recipientId, recipientId))).then(rows => rows[0] ?? notFound("Notification"));
   try {
@@ -72,7 +76,8 @@ async function deliverNotificationEmail(db: Db, mail: MailProvider, origin: stri
       .where(and(eq(notifications.companyId, companyId), eq(notifications.id, id), eq(notifications.recipientId, recipientId)));
     if (!details || !claimed.pageId) throw new Error("The notification page is no longer available.");
     await mail.send({ to: details.email, kind: claimed.kind === "mention" ? "mention" : "review-reminder", company: details.companyName,
-      pageTitle: details.pageTitle ?? "Untitled", url: `${origin}/p/${claimed.pageId}?company=${encodeURIComponent(companyId)}`, idempotencyKey: `wiki-notification-${id}` });
+      pageTitle: details.pageTitle ?? "Untitled", url: `${origin}/p/${claimed.pageId}?company=${encodeURIComponent(companyId)}`, idempotencyKey: `wiki-notification-${id}`,
+      ...(claimed.emailLegacyText ? { legacyTextOnly: true } : {}) });
     await db.update(notifications).set({ emailStatus: "sent", emailError: null }).where(and(eq(notifications.companyId, companyId), eq(notifications.id, id)));
     return { emailStatus: "sent" as const, emailError: null };
   } catch (error) {

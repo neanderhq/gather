@@ -247,6 +247,29 @@ test("acceptance: request-handler and database regression boundaries", async con
     assert.equal(sent().length, 3);
   });
 
+  await context.test("concurrent notification claims preserve attempted legacy mail and choose HTML for an unattempted row", async () => {
+    const pageTitle = "Notification format migration";
+    const pageId = await create(pageTitle);
+    const priorId = randomUUID(), pendingId = randomUUID();
+    const notification = { companyId: owner.companyId, recipientId: owner.userId, kind: "review_due" as const, pageId };
+    await store.db.insert(schema.notifications).values([
+      { ...notification, id: priorId, emailStatus: "failed", emailAttempts: 1 },
+      { ...notification, id: pendingId, emailStatus: "pending" },
+    ]);
+    const retry = (id: string) => admin.request(`${base}/notifications/${id}/retry-email`, "POST");
+    (await Promise.all([retry(priorId), retry(priorId)])).forEach(ok);
+    (await Promise.all([retry(pendingId), retry(pendingId)])).forEach(ok);
+
+    const sends = delivered.filter(message => message.pageTitle === pageTitle);
+    assert.equal(sends.length, 2);
+    assert.equal(sends.find(message => message.idempotencyKey === `wiki-notification-${priorId}`)?.legacyTextOnly, true);
+    assert.equal(sends.find(message => message.idempotencyKey === `wiki-notification-${pendingId}`)?.legacyTextOnly, undefined);
+    const attempts = await store.db.select().from(schema.notifications).where(inArray(schema.notifications.id, [priorId, pendingId]));
+    assert.deepEqual(attempts.map(row => [row.id, row.emailStatus, row.emailAttempts, row.emailLegacyText]).sort(), [
+      [priorId, "sent", 2, true], [pendingId, "sent", 1, false],
+    ].sort());
+  });
+
   await context.test("scheduled review reminder sweep creates one notification per due period and exposes failed email for retry", async () => {
     const pageId = await create("Scheduled review reminder");
     const route = `${base}/pages/${pageId}`;

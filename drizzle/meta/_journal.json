@@ -57,6 +57,13 @@
       "when": 1795478407000,
       "tag": "0007_durable_uploads",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1795478408000,
+      "tag": "0008_notification_email_format",
+      "breakpoints": true
     }
   ]
 }
