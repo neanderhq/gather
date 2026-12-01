@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { mkdtemp, mkdir, readFile, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,6 +16,56 @@ const exec = promisify(execFile);
 async function json(response, status=200) {
   assert.equal(response.status(), status, await response.text());
   return response.json();
+}
+// Someone without an account must see how to create one. Either choice must join the inviting workspace.
+async function verifyInvitation(browser,origin,db,invitedBy) {
+  const contexts=[],password="Fixture-"+randomUUID();
+  async function invite(email) {
+    // This check has no mail provider, so add the pending invitation to its disposable database.
+    const token=randomBytes(32).toString("hex");
+    await db.query("INSERT INTO invitations (id,company_id,email,token_hash,role,invited_by,expires_at) VALUES ($1,$2,$3,$4,'editor',$5,now()+interval '1 hour')",
+      [randomUUID(),demo.companyId,email,createHash("sha256").update(token).digest("hex"),invitedBy]);
+    return `${origin}/invite#token=${token}`;
+  }
+  async function phone() {
+    const context=await browser.newContext({ignoreHTTPSErrors:true,viewport:{width:390,height:844}});contexts.push(context);
+    const page=await context.newPage();page.setDefaultTimeout(20000);return page;
+  }
+  async function assertJoined(page,workspaces) {
+    await page.waitForURL(url=>url.pathname!=="/invite");
+    const {companies}=await json(await page.request.get(`${origin}/api/me`));
+    assert.equal(companies.length,workspaces);
+    assert.equal(companies.find(company=>company.companyId===demo.companyId)?.role,"editor");
+  }
+  try {
+    const newEmail=`invited-${randomUUID()}@pages.test`,newLink=await invite(newEmail),page=await phone();
+    await page.goto(newLink);
+    const join=page.getByRole("button",{name:"Create account & join",exact:true});
+    await join.waitFor();
+    assert.equal(await page.getByLabel("Work email",{exact:true}).inputValue(),newEmail);
+    await page.getByRole("button",{name:"Sign in",exact:true}).click();
+    await page.getByText("Sign in to accept your invitation.",{exact:true}).waitFor();
+    assert.equal(page.url(),newLink,"Switching to Sign in must keep the invitation");
+    assert.equal(await page.getByLabel("Work email",{exact:true}).inputValue(),newEmail);
+    await page.getByRole("button",{name:"Create an account",exact:true}).click();
+    await join.waitFor();assert.equal(page.url(),newLink);
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1));
+    await page.getByLabel("Your name",{exact:true}).fill("Invited test user");
+    await page.getByLabel("Password",{exact:true}).fill(password);
+    await join.click();
+    await assertJoined(page,1);
+
+    const existingEmail=`existing-${randomUUID()}@pages.test`,existing=await phone();
+    await json(await existing.request.post(`${origin}/api/register`,{headers:{origin},data:{name:"Existing test user",companyName:"Existing test workspace",email:existingEmail,password}}));
+    await existing.context().clearCookies();
+    await existing.goto(await invite(existingEmail));
+    await existing.getByRole("button",{name:"Sign in",exact:true}).click();
+    await existing.getByText("Sign in to accept your invitation.",{exact:true}).waitFor();
+    await existing.getByLabel("Password",{exact:true}).fill(password);
+    await existing.getByRole("button",{name:"Sign in",exact:true}).click();
+    await existing.getByRole("button",{name:"Accept invitation",exact:true}).click();
+    await assertJoined(existing,2);
+  } finally { for(const context of contexts)await context.close(); }
 }
 async function main() {
   const image=process.env.NEANDER_TEMPLATE_IMAGE, database=process.env.NEANDER_TEMPLATE_TEST_DATABASE_URL;
@@ -95,6 +145,7 @@ async function main() {
     const publicView=await anonymous.get(snapshot.url);assert.equal(publicView.status(),200);assert.match(await publicView.text(),/Welcome to Gather/);
     await json(await admin.delete(`${base}/${welcome.id}/public-snapshot`,{data:{}}));assert.equal((await anonymous.get(snapshot.url)).status(),404);
     browser=await chromium.launch();
+    await verifyInvitation(browser,origin,db,demo.users.find(person=>person.role==="admin").id);
     const context=await browser.newContext({viewport:{width:1500,height:1000},ignoreHTTPSErrors:true,storageState:await admin.storageState()});
     const page=await context.newPage();page.setDefaultTimeout(20000);
     await page.goto(origin);assert.match(await page.title(),/Gather/);
