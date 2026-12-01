@@ -241,7 +241,7 @@ export function PagesWorkspace({ identity, path, navigate, logout }: { identity:
     {navOpen && <button type="button" className="pw-scrim" aria-label="Close navigation" tabIndex={-1} onClick={() => { setNavOpen(false); menuButton.current?.focus(); }}/>}
     <aside id="pw-sidebar" ref={sidebar} className="pw-sidebar" aria-label="Workspace navigation" role={navOpen ? "dialog" : undefined} aria-modal={navOpen ? true : undefined}>
       <div className="pw-sidebar-top">
-        <div className="wiki-workspace-heading"><span className="wiki-workspace-avatar">{initials(companyName)}</span><div><strong>{companyName}</strong><small>Marginwood</small></div>
+        <div className="wiki-workspace-heading"><span className="wiki-workspace-avatar">{initials(companyName)}</span><div><strong>{companyName}</strong><small>Gather</small></div>
           <button type="button" className="pw-tree-icon pw-close-nav" aria-label="Close navigation" onClick={() => { setNavOpen(false); menuButton.current?.focus(); }}><X size={16}/></button></div>
         {identity.companies.length > 1 && <Select value={companyId} onValueChange={switchCompany}><SelectTrigger aria-label="Switch workspace" className="wiki-full"><SelectValue/></SelectTrigger><SelectContent>{identity.companies.map(company => <SelectItem value={company.companyId} key={company.companyId}>{company.name}</SelectItem>)}</SelectContent></Select>}
         <nav aria-label="Workspace" className="pw-nav">

@@ -28,7 +28,7 @@ const server = createServer(async (request, response) => {
     response.end(request.method === "HEAD" ? undefined : content);
   } catch { response.writeHead(503); response.end("Build the frontend with pnpm run build first."); }
 });
-server.listen(Number(process.env.PORT || 5173), process.env.HOST || "127.0.0.1", () => console.info(`Marginwood listening on ${process.env.APP_URL || "http://127.0.0.1:5173"}`));
+server.listen(Number(process.env.PORT || 5173), process.env.HOST || "127.0.0.1", () => console.info(`Gather listening on ${process.env.APP_URL || "http://127.0.0.1:5173"}`));
 let shutdownPromise: Promise<void> | undefined;
 const shutdown = () => {
   if (shutdownPromise) return;

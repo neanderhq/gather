@@ -1,14 +1,14 @@
-# Marginwood
+# Gather
 
 An open-source team wiki inspired by Notion. Write rich pages, organize them in a
 page tree and team spaces, and keep your team's knowledge, discussion and review
 history together.
 
-Marginwood is a [Neander](https://neander.ai) template application. Use its source to
+Gather is a [Neander](https://neander.ai) template application. Use its source to
 start your own project, customize it and deploy through ordinary Publish. It is
 MIT-licensed and independent of Notion.
 
-![Marginwood document editor](.neander/screenshots/document.png)
+![Gather document editor](.neander/screenshots/document.png)
 
 ## What is included
 
