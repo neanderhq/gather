@@ -5,6 +5,7 @@ const allowed = new Set([
   ...required, "DEMO_PASSWORD", "EMAIL_PROVIDER", "RESEND_API_KEY", "EMAIL_FROM",
   "AWS_REGION", "AWS_SCHEDULER_GROUP", "AWS_SCHEDULER_EXECUTION_ROLE_ARN",
   "AWS_LAMBDA_EXECUTION_ROLE_ARN", "AWS_LAMBDA_FUNCTION_PREFIX", "WIKI_REVIEW_FUNCTION_ARN",
+  "NEANDER_AUTH_PROJECT_ID", "NEANDER_AUTH_TENANT_ID", "NEANDER_AUTH_API_KEY", "NEANDER_AUTH_DOMAIN", "NEANDER_AUTH_PROVIDERS",
 ]);
 const seen = new Set();
 for (const line of readFileSync("/run/secrets/neander_environment", "utf8").split("\n")) {

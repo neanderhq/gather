@@ -35,8 +35,8 @@ export async function openConfiguredDatabase() {
     if (process.env.NODE_ENV === "production") {
       // Schema changes belong to Neander's versioned pre-rollout migration job.
       // Starting or scaling a web instance must never apply DDL or rewrite data.
-      const result = await pool.query("SELECT to_regclass('public.auth_users') AS users, to_regclass('public.attachment_contents') AS uploads, to_regclass('public.review_sweep_cursor') AS review_schedule");
-      if (!result.rows[0].users || !result.rows[0].uploads || !result.rows[0].review_schedule) {
+      const result = await pool.query("SELECT to_regclass('public.auth_users') AS users, to_regclass('public.attachment_contents') AS uploads, to_regclass('public.review_sweep_cursor') AS review_schedule, to_regclass('public.managed_identities') AS identity, to_regclass('public.managed_password_changes') AS resets");
+      if (!result.rows[0].users || !result.rows[0].uploads || !result.rows[0].review_schedule || !result.rows[0].identity || !result.rows[0].resets) {
         throw new Error("Database schema is not initialized. Apply the committed Drizzle migrations before starting the app.");
       }
     } else {

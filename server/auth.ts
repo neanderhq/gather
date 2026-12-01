@@ -1,11 +1,13 @@
 import { betterAuth, APIError } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
+import { createAuthEndpoint } from "better-auth/api";
+import { setSessionCookie } from "better-auth/cookies";
 import { and, eq } from "drizzle-orm";
 import * as schema from "./schema.ts";
 import type { Database, Transaction } from "./database.ts";
 import type { MailProvider } from "./mail.ts";
 
-export function createAuth(db: Database | Transaction, options: { origin: string; secret: string; mail: MailProvider; production: boolean }) {
+export function createAuth(db: Database | Transaction, options: { origin: string; secret: string; mail: MailProvider; production: boolean }, managedUserId?: string) {
   return betterAuth({
     appName: "Marginwood", baseURL: options.origin, secret: options.secret, trustedOrigins: [options.origin],
     database: drizzleAdapter(db, { provider: "pg", schema, transaction: false }),
@@ -19,6 +21,22 @@ export function createAuth(db: Database | Transaction, options: { origin: string
     session: { expiresIn: 60 * 60 * 24 * 14, updateAge: 60 * 60 * 24, cookieCache: { enabled: false } },
     advanced: { useSecureCookies: options.production, defaultCookieAttributes: { httpOnly: true, sameSite: "lax" } },
     rateLimit: { enabled: false },
+    plugins: [{
+      id: "wiki-managed-session",
+      endpoints: {
+        issueWikiSession: createAuthEndpoint("/internal/wiki-session", {
+          method: "POST", metadata: { scope: "server" },
+        }, async context => {
+          if (!managedUserId) throw new APIError("UNAUTHORIZED");
+          const actor = await context.context.internalAdapter.findUserById(managedUserId);
+          if (!actor) throw new APIError("UNAUTHORIZED");
+          const session = await context.context.internalAdapter.createSession(actor.id);
+          if (!session) throw new APIError("UNAUTHORIZED");
+          await setSessionCookie(context, { session, user: actor });
+          return context.json({ user: { id: actor.id, name: actor.name, email: actor.email, emailVerified: actor.emailVerified } });
+        }),
+      },
+    }],
     databaseHooks: {
       session: { create: { async before(value) {
         const [membership] = await db.select().from(schema.memberships).where(and(eq(schema.memberships.userId, value.userId), eq(schema.memberships.status, "active"))).limit(1);

@@ -7,6 +7,7 @@ import { openConfiguredDatabase } from "./database.ts";
 import { createMailProviderFromEnvironment } from "./mail.ts";
 import { sweepReviewDueReminders } from "./notifications.ts";
 import { requestLimit } from "./pages.ts";
+import { createIdentityPlatform } from "./identity-platform.ts";
 import { authorizedReviewCallback, processReviewBatch, registerReviewSchedule, reviewCallbackPath, reviewCallbackToken } from "./managed-review.ts";
 
 type Store = Awaited<ReturnType<typeof openConfiguredDatabase>>;
@@ -53,6 +54,7 @@ export async function createRuntime() {
       }
     }
   }
+  const identityPlatform = production || process.env.NEANDER_AUTH_TENANT_ID ? createIdentityPlatform() : undefined;
   runtimeGlobal.wikiDatabase ??= openConfiguredDatabase();
   const databasePromise = runtimeGlobal.wikiDatabase;
   let store: Store;
@@ -62,7 +64,7 @@ export async function createRuntime() {
     throw error;
   }
   const mailProvider = createMailProviderFromEnvironment(process.env.NODE_ENV ?? "development");
-  const app = createApp({ db: store.db, origin, secret, mailProvider });
+  const app = createApp({ db: store.db, origin, secret, mailProvider, identityPlatform });
   const callbackToken = production ? reviewCallbackToken(secret, origin) : null;
   if (callbackToken) {
     try { await registerReviewSchedule(callbackToken); }

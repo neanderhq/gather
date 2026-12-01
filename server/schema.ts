@@ -187,3 +187,15 @@ export const reviewSweepCursor = pgTable("review_sweep_cursor", {
   id: integer("id").primaryKey(),
   lastPageId: uuid("last_page_id"),
 }, table => [check("review_sweep_cursor_singleton", sql`${table.id} = 1`)]);
+
+export const managedIdentities = pgTable("managed_identities", {
+  userId: text("user_id").primaryKey(), email: text("email").notNull().unique(), tenant: text("tenant").notNull(),
+  phase: text("phase", { enum: ["reserved", "enrolled", "importing", "active"] }).notNull(),
+  registrationProof: text("registration_proof"), credentialEpoch: text("credential_epoch"),
+});
+
+export const managedPasswordChanges = pgTable("managed_password_changes", {
+  userId: text("user_id").primaryKey().references(() => user.id),
+  verificationId: text("verification_id").notNull(), expiresAt: time("expires_at").notNull(),
+  credentialProof: text("credential_proof").notNull(),
+});

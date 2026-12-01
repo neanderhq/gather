@@ -5,13 +5,14 @@ import { promisify } from "node:util";
 import { randomUUID } from "node:crypto";
 import { mkdtemp, mkdir, readFile, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import http from "node:http";
 import https from "node:https";
 import { setTimeout as delay } from "node:timers/promises";
 import { chromium, request } from "playwright";
 import { Client } from "pg";
 import { demo, fixturePages } from "./seed-fixtures.mjs";
+import { startIdentityFixture } from "./verification/identity-fixture.mjs";
 const exec = promisify(execFile);
 async function json(response, status=200) {
   assert.equal(response.status(), status, await response.text());
@@ -31,7 +32,7 @@ async function main() {
   const directory=await mkdtemp(join(tmpdir(),"pages-image-check-"));
   const name="pages-image-check-"+randomUUID().slice(0,12), contexts=[];
   const db=new Client({connectionString:database});await db.connect();
-  let browser,proxy,scheduler,started=false,upstreamPort;
+  let browser,proxy,scheduler,identity,started=false,upstreamPort;
   const registrations=[];
   let configuredSchedule;
   async function ready() {
@@ -89,12 +90,13 @@ async function main() {
       }
     });
     await new Promise((resolve,reject)=>{scheduler.once("error",reject);scheduler.listen(0,"127.0.0.1",resolve);});
+    identity=await startIdentityFixture();
     const runtimeDatabase=new URL(database);runtimeDatabase.hostname=containerHost;
     const bundle=join(directory,"environment");
     await writeFile(bundle,[
       `DATABASE_URL=${runtimeDatabase.href}`,`APP_URL=${origin}`,`BETTER_AUTH_SECRET=${secret}`,`DEMO_PASSWORD=${password}`,
       "AWS_REGION=ap-south-1",`AWS_SCHEDULER_GROUP=${scheduleGroup}`,`AWS_SCHEDULER_EXECUTION_ROLE_ARN=${invokeRole}`,
-      `WIKI_REVIEW_FUNCTION_ARN=${functionArn}`,"",
+      `WIKI_REVIEW_FUNCTION_ARN=${functionArn}`,...identity.env,"",
     ].join("\n"),{mode:0o644});
     const networking=process.platform==="linux" ? ["--network","host","--env",`PORT=${Number(configured.port || 8080)}`] : ["--publish","127.0.0.1::8080"];
     // The SDK signs real Scheduler API requests. This isolated endpoint and
@@ -102,6 +104,10 @@ async function main() {
     const fixture=[
       "--env",`AWS_ENDPOINT_URL_SCHEDULER=http://${containerHost}:${scheduler.address().port}`,
       "--env","AWS_ACCESS_KEY_ID=wiki-test-scheduler-key","--env","AWS_SECRET_ACCESS_KEY=wiki-test-scheduler-secret",
+      "--mount",`type=bind,src=${resolve("scripts/verification/fixture-identity-fetch.mjs")},dst=/run/wiki-identity-fixture.mjs,readonly`,
+      "--env",`FIREBASE_AUTH_EMULATOR_HOST=${containerHost}:${identity.server.address().port}`,
+      "--env",`WIKI_FIXTURE_IDENTITY_ENDPOINT=http://${containerHost}:${identity.server.address().port}`,
+      "--env","NODE_OPTIONS=--import=/run/wiki-identity-fixture.mjs",
     ];
     await exec("docker",["run","--detach","--name",name,"--mount",`type=bind,src=${bundle},dst=/run/secrets/neander_environment,readonly`,...networking,...fixture,image],{timeout:60000});started=true;
     upstreamPort=process.platform==="linux" ? Number(configured.port || 8080) : Number((await exec("docker",["port",name,"8080/tcp"])).stdout.trim().split(":").at(-1));
@@ -109,15 +115,17 @@ async function main() {
     async function client() {
       const context=await request.newContext({baseURL:origin,ignoreHTTPSErrors:true,extraHTTPHeaders:{origin}});contexts.push(context);return context;
     }
-    const hashes=(await db.query("SELECT id,password FROM auth_accounts WHERE user_id=ANY($1::text[]) ORDER BY id",[demo.users.map(person=>person.id)])).rows;
+    const hashes=(await db.query("SELECT id,user_id,password FROM auth_accounts WHERE user_id=ANY($1::text[]) ORDER BY id",[demo.users.map(person=>person.id)])).rows;
     assert.equal((await db.query("SELECT count(*)::int AS count FROM pages")).rows[0].count,7);
-    await seed();assert.deepEqual((await db.query("SELECT id,password FROM auth_accounts WHERE user_id=ANY($1::text[]) ORDER BY id",[demo.users.map(person=>person.id)])).rows,hashes);
+    await seed();assert.deepEqual((await db.query("SELECT id,user_id,password FROM auth_accounts WHERE user_id=ANY($1::text[]) ORDER BY id",[demo.users.map(person=>person.id)])).rows,hashes);
     const roles=new Map();
     for(const person of demo.users) {
       const context=await client();await json(await context.post("/api/auth/sign-in/email",{data:{email:person.email,password}}));
       const identity=await json(await context.get("/api/me"));assert.equal(identity.user.id,person.id);assert.equal(identity.companies[0].companyId,demo.companyId);assert.equal(identity.companies[0].role,person.role);roles.set(person.role,context);
     }
     const admin=roles.get("admin"),viewer=roles.get("viewer"),editor=roles.get("editor"),anonymous=await client();
+    identity.rejectNextWrongTenant(demo.users[0].email);
+    await json(await anonymous.post("/api/auth/sign-in/email",{data:{email:demo.users[0].email,password}}),503);
     await json(await anonymous.get("/api/me"),401);
     const base=`/api/companies/${demo.companyId}/pages`,welcome=fixturePages[0],restricted=fixturePages.find(page=>page.restricted);
     assert.equal((await json(await admin.get(base))).pages.length,7);
@@ -189,7 +197,10 @@ async function main() {
     await json(await admin.put(`${base}/${welcome.id}/content`,{data:{baseRevision:stored.revision,content:changed}}));
     await seed();await exec("docker",["restart",name],{timeout:60000});await ready();
     assert.match(JSON.stringify((await json(await admin.get(`${base}/${welcome.id}`))).page.content),/Verified persistent template edit/);
-    assert.deepEqual((await db.query("SELECT id,password FROM auth_accounts WHERE user_id=ANY($1::text[]) ORDER BY id",[demo.users.map(person=>person.id)])).rows,hashes);
+    const linked=(await db.query("SELECT id,user_id,password,provider_id FROM auth_accounts WHERE user_id=ANY($1::text[]) ORDER BY id",[demo.users.map(person=>person.id)])).rows;
+    assert.deepEqual(linked,hashes.map(row=>({id:row.id,user_id:row.user_id,password:null,provider_id:"identity-platform"})));
+    assert.ok(hashes.every(row=>identity.matchesImported(row.user_id,row.password)),
+      "Repeat seeding and restarting preserve exact original credentials under the same native UID.");
     assert.ok(registrations.includes("POST") && registrations.includes("PUT"),"Scheduler was registered and reconciled after restarting.");
     const callback=origin+"/api/internal/review-reminders";
     assert.equal((await anonymous.post(callback)).status(),401);
@@ -238,11 +249,32 @@ async function main() {
     assert.ok(finished.every(row=>row.page_id!==deniedId));
     assert.equal((await invokeScheduledHandler(false)).more,false);
     assert.deepEqual(await rows(),finished);
-    console.info("PASS: production image, PostgreSQL/TLS roles and persistence, and signed native Scheduler fixture with budgeted Lambda continuation across restart.");
+    const editorEmail=demo.users.find(person=>person.role==="editor").email;
+    const token=randomUUID();
+    await db.query("INSERT INTO auth_verifications (id,identifier,value,expires_at) VALUES ($1,$2,$3,now()+interval '30 minutes')",
+      [randomUUID(),"reset-password:"+token,editorId]);
+    const originalEpoch=(await db.query("SELECT credential_epoch FROM managed_identities WHERE user_id=$1",[editorId])).rows[0].credential_epoch;
+    await db.query(`ALTER TABLE managed_identities ADD CONSTRAINT verification_hold_identity_commit
+      CHECK (email <> 'editor@pages.test' OR credential_epoch = ${db.escapeLiteral(originalEpoch)}) NOT VALID`);
+    const newPassword="local fixture reset credential "+randomUUID();
+    const resetPayload={data:{token,newPassword}};
+    await json(await anonymous.post("/api/auth/reset-password",resetPayload),500);
+    assert.equal(identity.count(editorId),1);
+    await json(await editor.get("/api/me"),401);
+    await db.query("ALTER TABLE managed_identities DROP CONSTRAINT verification_hold_identity_commit");
+    await exec("docker",["restart",name],{timeout:60000});await ready();
+    await json(await anonymous.post("/api/auth/reset-password",resetPayload));
+    await json(await anonymous.post("/api/auth/reset-password",resetPayload),400);
+    assert.equal(identity.count(editorId),1);
+    await json(await editor.get("/api/me"),401);
+    await json(await editor.post("/api/auth/sign-in/email",{data:{email:editorEmail,password}}),401);
+    await json(await editor.post("/api/auth/sign-in/email",{data:{email:editorEmail,password:newPassword}}));
+    assert.equal((await json(await editor.get("/api/me"))).user.id,editorId);
+    console.info("PASS: production image with native Identity Platform and Scheduler protocol fixtures, scoped roles and work continued across restart.");
   } finally {
     await browser?.close();for(const context of contexts)await context.dispose();
     if(started)await exec("docker",["rm","--force",name],{timeout:30000}).catch(()=>{});
-    if(proxy)await new Promise(resolve=>proxy.close(resolve));if(scheduler)await new Promise(resolve=>scheduler.close(resolve));await db.end();await rm(directory,{recursive:true,force:true});
+    if(proxy)await new Promise(resolve=>proxy.close(resolve));if(scheduler)await new Promise(resolve=>scheduler.close(resolve));if(identity)await new Promise(resolve=>identity.server.close(resolve));await db.end();await rm(directory,{recursive:true,force:true});
   }
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});
