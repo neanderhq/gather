@@ -52,3 +52,14 @@
 }
 @media (max-width:360px) { .wiki-root.notion-pack .wiki-sidebar.notion-sidebar { padding-left:12px; padding-right:12px; } }
 @media print { .wiki-root { min-height:0 !important; height:auto !important; overflow:visible !important; background:#fff !important; color:#18181b !important; } }
+
+@media (max-width: 760px) {
+  .wiki-sidebar.notion-sidebar nav[aria-label="Workspace settings"] {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .wiki-sidebar.notion-sidebar nav[aria-label="Workspace settings"] .wiki-nav-item.notion-button {
+    min-height: 36px;
+    justify-content: flex-start;
+  }
+}
