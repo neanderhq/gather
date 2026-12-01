@@ -50,7 +50,7 @@ An effective Commenter/Viewer on one restricted page may be an editor at a diffe
 5. The move preview compares audiences and roles. Changed access requires explicit acknowledgement with a current impact token; stale confirmation is rejected. Explicit overrides remain in place. Inheriting pages follow the new ancestry. Cross-space moves update the entire subtree's space.
 6. Archiving preserves IDs, content, history and restrictions. Restore authorization uses editor access at the **archived root**, not normal active-page access or a child's independent grant. Restore returns that archived tree; if the former parent is missing/archived, its root returns at the space's top level. Previously separately archived descendants retain their own archive roots.
 
-Pages public snapshots are an application capability under these matrix rules. Neander Publish deploys the entire app, and template publication registers reusable images/source metadata; neither operation copies a live workspace's data.
+Marginwood public snapshots are an application capability under these matrix rules. Neander Publish deploys the entire app, and template publication registers reusable images/source metadata; neither operation copies a live workspace's data.
 
 ## Source map
 

@@ -7,7 +7,7 @@ import type { MailProvider } from "./mail.ts";
 
 export function createAuth(db: Database | Transaction, options: { origin: string; secret: string; mail: MailProvider; production: boolean }) {
   return betterAuth({
-    appName: "Pages", baseURL: options.origin, secret: options.secret, trustedOrigins: [options.origin],
+    appName: "Marginwood", baseURL: options.origin, secret: options.secret, trustedOrigins: [options.origin],
     database: drizzleAdapter(db, { provider: "pg", schema, transaction: false }),
     emailAndPassword: {
       enabled: true, autoSignIn: false, minPasswordLength: 12, maxPasswordLength: 128,

@@ -1,4 +1,4 @@
-# Pages walkthrough
+# Marginwood walkthrough
 
 1. Start the app using the README and sign in to a fictional seeded workspace,
    or create your own independent workspace with **Create a workspace**.
