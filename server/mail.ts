@@ -8,7 +8,8 @@ export type Mail = {
 };
 export interface MailProvider {
   kind: "console" | "delivery" | "test" | "unavailable";
-  send(message: Mail): Promise<void>;
+  stableAttemptKeys?: boolean;
+  send(message: Mail, options?: { signal?: AbortSignal }): Promise<void>;
 }
 
 export class MailDeliveryError extends Error {
@@ -68,12 +69,14 @@ export function createResendMailProvider(apiKey: string, from: string, fetcher: 
   const token = apiKey.trim(), sender = from.trim();
   return {
     kind: "delivery",
-    async send(message) {
+    stableAttemptKeys: true,
+    async send(message, { signal } = {}) {
       const content = contentFor(message);
       let response: Response;
       try {
         response = await fetcher("https://api.resend.com/emails", {
           method: "POST",
+          signal,
           headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", ...(message.idempotencyKey ? { "Idempotency-Key": message.idempotencyKey } : {}) },
           body: JSON.stringify({ from: sender, to: [message.to], ...content }),
         });

@@ -181,3 +181,9 @@ export const attachmentContents = pgTable("attachment_contents", {
   attachmentId: uuid("attachment_id").primaryKey().references(() => attachments.id, { onDelete: "cascade" }),
   bodyBase64: text("body_base64").notNull(),
 });
+
+// One cursor per application database lets managed invocations resume review discovery.
+export const reviewSweepCursor = pgTable("review_sweep_cursor", {
+  id: integer("id").primaryKey(),
+  lastPageId: uuid("last_page_id"),
+}, table => [check("review_sweep_cursor_singleton", sql`${table.id} = 1`)]);

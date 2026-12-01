@@ -38,8 +38,8 @@ export async function affectedByGrantChange(db: Db, companyId: string, before: G
   return users;
 }
 
-// Review reminders, created lazily whenever the list or count is fetched (there is no scheduler): one review_due row
-// per page and due date, deduplicated through dedupe_key, for pages the user owns and can view whose review date has passed.
+// A request can refresh its user's due reminders before the next scheduled run.
+// Both paths deduplicate reminders by page, due date and permitted owner.
 export async function reviewDueNotifications(db: Db, companyId: string, userId: string, now = new Date()): Promise<number> {
   return createReviewDueNotifications(db, companyId, userId, now);
 }
@@ -53,12 +53,12 @@ async function visibleNotifications(db: Db, companyId: string, userId: string) {
   return rows.filter(row => !row.pageId || roles.has(row.pageId));
 }
 
-async function deliverNotificationEmail(db: Db, mail: MailProvider, origin: string, companyId: string, id: string, recipientId: string, now = new Date()) {
+export async function deliverNotificationEmail(db: Db, mail: MailProvider, origin: string, companyId: string, id: string, recipientId: string, now = new Date(), signal?: AbortSignal) {
   const staleBefore = new Date(now.getTime() - 5 * 60_000);
   const [claimed] = await db.update(notifications).set({ emailStatus: "sending", emailError: null, emailAttempts: sql`${notifications.emailAttempts} + 1`, emailAttemptedAt: now })
     .where(and(eq(notifications.companyId, companyId), eq(notifications.id, id), eq(notifications.recipientId, recipientId),
       or(inArray(notifications.emailStatus, ["pending", "failed", "unavailable"]), and(eq(notifications.emailStatus, "sending"), lt(notifications.emailAttemptedAt, staleBefore)))))
-    .returning({ id: notifications.id, kind: notifications.kind, pageId: notifications.pageId });
+    .returning({ id: notifications.id, kind: notifications.kind, pageId: notifications.pageId, attempts: notifications.emailAttempts, createdAt: notifications.createdAt });
   if (!claimed) return db.select({ emailStatus: notifications.emailStatus, emailError: notifications.emailError }).from(notifications)
     .where(and(eq(notifications.companyId, companyId), eq(notifications.id, id), eq(notifications.recipientId, recipientId))).then(rows => rows[0] ?? notFound("Notification"));
   try {
@@ -72,13 +72,16 @@ async function deliverNotificationEmail(db: Db, mail: MailProvider, origin: stri
       .where(and(eq(notifications.companyId, companyId), eq(notifications.id, id), eq(notifications.recipientId, recipientId)));
     if (!details || !claimed.pageId) throw new Error("The notification page is no longer available.");
     await mail.send({ to: details.email, kind: claimed.kind === "mention" ? "mention" : "review-reminder", company: details.companyName,
-      pageTitle: details.pageTitle ?? "Untitled", url: `${origin}/p/${claimed.pageId}?company=${encodeURIComponent(companyId)}`, idempotencyKey: `wiki-notification-${id}` });
+      pageTitle: details.pageTitle ?? "Untitled", url: `${origin}/p/${claimed.pageId}?company=${encodeURIComponent(companyId)}`, idempotencyKey: `wiki-notification-${id}` }, signal ? { signal } : undefined);
     await db.update(notifications).set({ emailStatus: "sent", emailError: null }).where(and(eq(notifications.companyId, companyId), eq(notifications.id, id)));
     return { emailStatus: "sent" as const, emailError: null };
   } catch (error) {
     const unavailable = error instanceof MailUnavailableError;
-    const emailStatus = unavailable ? "unavailable" : "failed";
-    const emailError = error instanceof MailDeliveryError ? error.message.slice(0, 500) : "Email could not be delivered. Please retry.";
+    const retryBudget = signal?.aborted && mail.stableAttemptKeys && claimed.attempts < 3 &&
+      now.getTime() - claimed.createdAt.getTime() < 23 * 60 * 60_000;
+    const emailStatus = retryBudget ? "pending" : unavailable ? "unavailable" : "failed";
+    const emailError = emailStatus === "pending" ? null
+      : error instanceof MailDeliveryError ? error.message.slice(0, 500) : "Email could not be delivered. Please retry.";
     await db.update(notifications).set({ emailStatus, emailError }).where(and(eq(notifications.companyId, companyId), eq(notifications.id, id)));
     return { emailStatus, emailError };
   }

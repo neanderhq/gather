@@ -7,6 +7,7 @@ import { openConfiguredDatabase } from "./database.ts";
 import { createMailProviderFromEnvironment } from "./mail.ts";
 import { sweepReviewDueReminders } from "./notifications.ts";
 import { requestLimit } from "./pages.ts";
+import { authorizedReviewCallback, processReviewBatch, registerReviewSchedule, reviewCallbackPath, reviewCallbackToken } from "./managed-review.ts";
 
 type Store = Awaited<ReturnType<typeof openConfiguredDatabase>>;
 const runtimeGlobal = globalThis as typeof globalThis & { wikiDatabase?: Promise<Store> };
@@ -62,7 +63,24 @@ export async function createRuntime() {
   }
   const mailProvider = createMailProviderFromEnvironment(process.env.NODE_ENV ?? "development");
   const app = createApp({ db: store.db, origin, secret, mailProvider });
-  const stopReminderWorker = startReviewReminderWorker(() => sweepReviewDueReminders(store.db, mailProvider, origin), 60_000);
+  const callbackToken = production ? reviewCallbackToken(secret, origin) : null;
+  if (callbackToken) {
+    try { await registerReviewSchedule(callbackToken); }
+    catch (error) {
+      await store.close();
+      if (runtimeGlobal.wikiDatabase === databasePromise) delete runtimeGlobal.wikiDatabase;
+      throw error;
+    }
+  }
+  const stopReminderWorker = callbackToken
+    ? startInitialReviewBatch()
+    : startReviewReminderWorker(() => sweepReviewDueReminders(store.db, mailProvider, origin), 60_000);
+  function startInitialReviewBatch() {
+    const initial = processReviewBatch(store.db, mailProvider, origin)
+      .then(() => undefined)
+      .catch(() => { console.error("Could not run the initial review batch."); });
+    return () => initial;
+  }
   let stopPromise: Promise<void> | undefined;
   let closePromise: Promise<void> | undefined;
   const stop = () => {
@@ -85,7 +103,19 @@ export async function createRuntime() {
       try {
         const chunks: Buffer[] = [];
         let bytes = 0;
-        const limit = requestLimit(incoming.method || "GET", new URL(incoming.url || "/", origin).pathname);
+        const { pathname } = new URL(incoming.url || "/", origin);
+        if (pathname === reviewCallbackPath && callbackToken) {
+          if (!authorizedReviewCallback(callbackToken, incoming.headers.authorization)) {
+            outgoing.writeHead(401).end();
+          } else if (incoming.method !== "POST") {
+            outgoing.writeHead(405, { allow: "POST" }).end();
+          } else {
+            const result = await processReviewBatch(store.db, mailProvider, origin);
+            outgoing.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" }).end(JSON.stringify(result));
+          }
+          return;
+        }
+        const limit = requestLimit(incoming.method || "GET", pathname);
         for await (const chunk of incoming) {
           bytes += chunk.length;
           if (bytes > limit) { outgoing.writeHead(413, { "Content-Type": "application/json" }); outgoing.end(JSON.stringify({ message: "Request is too large." })); return; }

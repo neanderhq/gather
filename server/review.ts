@@ -42,12 +42,17 @@ export async function createReviewDueNotifications(db: Db, companyId: string, us
   const roles = await visibleRoles(db, companyId, userId);
   let created = 0;
   for (const { page, dueAt } of await duePages(db, companyId, userId, now)) {
-    if (!roles.has(page.id)) continue;
-    const inserted = await db.insert(notifications).values({ id: randomUUID(), companyId, recipientId: userId, kind: "review_due", pageId: page.id, actorId: null,
-      dedupeKey: `review_due:${page.id}:${dueAt!.toISOString()}`, emailStatus: "pending" }).onConflictDoNothing().returning({ id: notifications.id });
-    created += inserted.length;
+    if (roles.has(page.id)) created += await insertReviewReminder(db, page, dueAt!);
   }
   return created;
+}
+
+export async function insertReviewReminder(db: Db, page: Pick<PageRow, "id" | "companyId" | "ownerId">, dueAt: Date) {
+  const inserted = await db.insert(notifications).values({
+    id: randomUUID(), companyId: page.companyId, recipientId: page.ownerId, kind: "review_due", pageId: page.id, actorId: null,
+    dedupeKey: `review_due:${page.id}:${dueAt.toISOString()}`, emailStatus: "pending",
+  }).onConflictDoNothing().returning({ id: notifications.id });
+  return inserted.length;
 }
 
 function intervalOf(value: unknown) {

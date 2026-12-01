@@ -1,7 +1,11 @@
 import { readFileSync } from "node:fs";
 
 const required = ["DATABASE_URL", "APP_URL", "BETTER_AUTH_SECRET"];
-const allowed = new Set([...required, "DEMO_PASSWORD", "EMAIL_PROVIDER", "RESEND_API_KEY", "EMAIL_FROM"]);
+const allowed = new Set([
+  ...required, "DEMO_PASSWORD", "EMAIL_PROVIDER", "RESEND_API_KEY", "EMAIL_FROM",
+  "AWS_REGION", "AWS_SCHEDULER_GROUP", "AWS_SCHEDULER_EXECUTION_ROLE_ARN",
+  "AWS_LAMBDA_EXECUTION_ROLE_ARN", "AWS_LAMBDA_FUNCTION_PREFIX", "WIKI_REVIEW_FUNCTION_ARN",
+]);
 const seen = new Set();
 for (const line of readFileSync("/run/secrets/neander_environment", "utf8").split("\n")) {
   if (!line) continue;

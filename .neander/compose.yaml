@@ -13,6 +13,16 @@ secrets:
   neander_environment:
     file: /run/neander/secrets/neander_environment
 x-neander:
+  contract_version: 2
+  managed_services:
+    web: [scheduling]
+  functions:
+    review-reminders:
+      source: functions/review-reminders/
+      runtime: nodejs22.x
+      handler: index.handler
+      environment:
+        REVIEW_APP_ORIGIN: {binding: public_origin}
   ingress:
     service: web
     port: 8080
@@ -21,6 +31,7 @@ x-neander:
   environment:
     - {service: web, name: DATABASE_URL, required: true, source: provisioned, provider: Neon}
     - {service: web, name: APP_URL, required: true, source: provisioned, provider: Neander, binding: public_origin}
+    - {service: web, name: WIKI_REVIEW_FUNCTION_ARN, required: true, source: provisioned, provider: Neander, binding: function_arn, resource: review-reminders}
     - {service: web, name: BETTER_AUTH_SECRET, required: true, source: generated, provider: null, generator: opaque-random}
     - {service: web, name: DEMO_PASSWORD, required: true, source: generated, provider: null, generator: opaque-random}
     - {service: web, name: EMAIL_PROVIDER, required: false, source: user, provider: null}

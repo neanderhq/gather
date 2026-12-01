@@ -31,7 +31,9 @@ async function main() {
   const directory=await mkdtemp(join(tmpdir(),"pages-image-check-"));
   const name="pages-image-check-"+randomUUID().slice(0,12), contexts=[];
   const db=new Client({connectionString:database});await db.connect();
-  let browser,proxy,started=false,upstreamPort;
+  let browser,proxy,scheduler,started=false,upstreamPort;
+  const registrations=[];
+  let configuredSchedule;
   async function ready() {
     if(process.platform!=="linux")upstreamPort=Number((await exec("docker",["port",name,"8080/tcp"])).stdout.trim().split(":").at(-1));
     for(let attempt=0;attempt<120;attempt++) {
@@ -58,11 +60,50 @@ async function main() {
     });
     await new Promise((resolve,reject)=>{proxy.once("error",reject);proxy.listen(0,"127.0.0.1",resolve);});
     const origin=`https://127.0.0.1:${proxy.address().port}`;
-    const runtimeDatabase=new URL(database);if(process.platform==="darwin")runtimeDatabase.hostname="host.docker.internal";
+    const containerHost=process.platform==="darwin" ? "host.docker.internal" : "127.0.0.1";
+    const scheduleGroup="neander-wiki-fixture";
+    const functionArn="arn:aws:lambda:ap-south-1:111111111111:function:neander-wiki-review-fixture";
+    const invokeRole="arn:aws:iam::111111111111:role/neander-wiki-invoke-fixture";
+    scheduler=http.createServer(async (request,response)=>{
+      try {
+        const chunks=[];for await (const chunk of request) chunks.push(chunk);
+        const payload=JSON.parse(Buffer.concat(chunks));
+        assert.equal(request.url,"/schedules/wiki-review-reminders");
+        assert.match(request.headers.authorization ?? "",/^AWS4-HMAC-SHA256 /);
+        assert.equal(payload.GroupName,scheduleGroup);
+        assert.equal(payload.ScheduleExpression,"rate(1 minute)");
+        assert.equal(payload.Target.Arn,functionArn);
+        assert.equal(payload.Target.RoleArn,invokeRole);
+        assert.match(JSON.parse(payload.Target.Input).token,/^[a-f0-9]{64}$/);
+        assert.ok(["POST","PUT"].includes(request.method));
+        registrations.push(request.method);
+        if (configuredSchedule && request.method==="POST") {
+          response.writeHead(409,{"Content-Type":"application/json","x-amzn-errortype":"ConflictException"}).end('{"message":"Fixture already registered"}');
+          return;
+        }
+        configuredSchedule=payload;
+        response.writeHead(200,{"Content-Type":"application/json"}).end(JSON.stringify({ScheduleArn:`arn:aws:scheduler:ap-south-1:111111111111:schedule/${scheduleGroup}/wiki-review-reminders`}));
+      } catch (error) {
+        console.error("Scheduler protocol fixture rejected a request",error.message);
+        response.writeHead(400).end();
+      }
+    });
+    await new Promise((resolve,reject)=>{scheduler.once("error",reject);scheduler.listen(0,"127.0.0.1",resolve);});
+    const runtimeDatabase=new URL(database);runtimeDatabase.hostname=containerHost;
     const bundle=join(directory,"environment");
-    await writeFile(bundle,`DATABASE_URL=${runtimeDatabase.href}\nAPP_URL=${origin}\nBETTER_AUTH_SECRET=${secret}\nDEMO_PASSWORD=${password}\n`,{mode:0o644});
+    await writeFile(bundle,[
+      `DATABASE_URL=${runtimeDatabase.href}`,`APP_URL=${origin}`,`BETTER_AUTH_SECRET=${secret}`,`DEMO_PASSWORD=${password}`,
+      "AWS_REGION=ap-south-1",`AWS_SCHEDULER_GROUP=${scheduleGroup}`,`AWS_SCHEDULER_EXECUTION_ROLE_ARN=${invokeRole}`,
+      `WIKI_REVIEW_FUNCTION_ARN=${functionArn}`,"",
+    ].join("\n"),{mode:0o644});
     const networking=process.platform==="linux" ? ["--network","host","--env",`PORT=${Number(configured.port || 8080)}`] : ["--publish","127.0.0.1::8080"];
-    await exec("docker",["run","--detach","--name",name,"--mount",`type=bind,src=${bundle},dst=/run/secrets/neander_environment,readonly`,...networking,image],{timeout:60000});started=true;
+    // The SDK signs real Scheduler API requests. This isolated endpoint and
+    // credentials exist only in the verification container's environment.
+    const fixture=[
+      "--env",`AWS_ENDPOINT_URL_SCHEDULER=http://${containerHost}:${scheduler.address().port}`,
+      "--env","AWS_ACCESS_KEY_ID=wiki-test-scheduler-key","--env","AWS_SECRET_ACCESS_KEY=wiki-test-scheduler-secret",
+    ];
+    await exec("docker",["run","--detach","--name",name,"--mount",`type=bind,src=${bundle},dst=/run/secrets/neander_environment,readonly`,...networking,...fixture,image],{timeout:60000});started=true;
     upstreamPort=process.platform==="linux" ? Number(configured.port || 8080) : Number((await exec("docker",["port",name,"8080/tcp"])).stdout.trim().split(":").at(-1));
     await ready();
     async function client() {
@@ -149,11 +190,59 @@ async function main() {
     await seed();await exec("docker",["restart",name],{timeout:60000});await ready();
     assert.match(JSON.stringify((await json(await admin.get(`${base}/${welcome.id}`))).page.content),/Verified persistent template edit/);
     assert.deepEqual((await db.query("SELECT id,password FROM auth_accounts WHERE user_id=ANY($1::text[]) ORDER BY id",[demo.users.map(person=>person.id)])).rows,hashes);
-    console.info("PASS: real Marginwood production image/PostgreSQL/TLS browser, three roles, private-page/workspace/Origin enforcement, optional mail, public snapshot/export, repeatable seed and persistent edit across restart.");
+    assert.ok(registrations.includes("POST") && registrations.includes("PUT"),"Scheduler was registered and reconciled after restarting.");
+    const callback=origin+"/api/internal/review-reminders";
+    assert.equal((await anonymous.post(callback)).status(),401);
+    assert.equal((await anonymous.post(callback,{headers:{authorization:"Bearer "+"a".repeat(64)}})).status(),401);
+    const scheduledToken=JSON.parse(configuredSchedule.Target.Input).token;
+    assert.equal((await anonymous.get(callback,{headers:{authorization:`Bearer ${scheduledToken}`}})).status(),405);
+    const reviewFixturePages=[];
+    const editorId=demo.users.find(person=>person.role==="editor").id;
+    for (let i=0;i<19;i++) {
+      const pageId=randomUUID();
+      await db.query("INSERT INTO pages (id,company_id,owner_id,title,slug,created_at,review_interval_days) VALUES ($1,$2,$3,$4,$5,now()-interval '3 days',1)",
+        [pageId,demo.companyId,editorId,"Scheduled review "+i,"scheduled-review-"+i]);
+      reviewFixturePages.push(pageId);
+    }
+    const deniedId=randomUUID();
+    await db.query("INSERT INTO pages (id,company_id,owner_id,title,slug,created_at,review_interval_days,inherits) VALUES ($1,$2,$3,$4,$5,now()-interval '3 days',1,false)",
+      [deniedId,demo.companyId,editorId,"Private unavailable review","private-unavailable-review"]);
+    const rows=()=>db.query("SELECT page_id,recipient_id,dedupe_key,email_status FROM notifications WHERE kind='review_due' AND page_id=ANY($1::uuid[]) ORDER BY page_id",
+      [[...reviewFixturePages,deniedId]]).then(result=>result.rows);
+    async function invokeScheduledHandler(firstBatchOnly) {
+      const source=`
+        import { handler } from "./functions/review-reminders/index.mjs";
+        let calls=0;
+        const deadline=Date.now()+29_000;
+        const result=await handler({token:process.env.WIKI_FIXTURE_CALLBACK_TOKEN},{
+          getRemainingTimeInMillis:()=>process.env.WIKI_FIXTURE_ONE_BATCH==="1" && calls++>0 ? 11_000 : deadline-Date.now()
+        });
+        console.log(JSON.stringify(result));
+      `;
+      const result=await exec(process.execPath,["--input-type=module","--eval",source],{
+        timeout:32000,env:{...process.env,NODE_EXTRA_CA_CERTS:cert,REVIEW_APP_ORIGIN:origin,
+          WIKI_FIXTURE_CALLBACK_TOKEN:scheduledToken,WIKI_FIXTURE_ONE_BATCH:firstBatchOnly?"1":"0"},
+      });
+      return JSON.parse(result.stdout);
+    }
+    assert.equal((await invokeScheduledHandler(true)).more,true);
+    const initial=await rows();assert.ok(initial.length>0 && initial.length<reviewFixturePages.length);
+    const cursor=await db.query("SELECT last_page_id FROM review_sweep_cursor WHERE id=1");
+    assert.ok(cursor.rows[0].last_page_id);
+    await exec("docker",["restart",name],{timeout:60000});await ready();
+    assert.equal((await invokeScheduledHandler(false)).more,false);
+    const finished=await rows();
+    assert.equal(finished.length,reviewFixturePages.length);
+    assert.ok(finished.every(row=>row.recipient_id===editorId && row.email_status==="unavailable"));
+    assert.equal(new Set(finished.map(row=>row.dedupe_key)).size,reviewFixturePages.length);
+    assert.ok(finished.every(row=>row.page_id!==deniedId));
+    assert.equal((await invokeScheduledHandler(false)).more,false);
+    assert.deepEqual(await rows(),finished);
+    console.info("PASS: production image, PostgreSQL/TLS roles and persistence, and signed native Scheduler fixture with budgeted Lambda continuation across restart.");
   } finally {
     await browser?.close();for(const context of contexts)await context.dispose();
     if(started)await exec("docker",["rm","--force",name],{timeout:30000}).catch(()=>{});
-    if(proxy)await new Promise(resolve=>proxy.close(resolve));await db.end();await rm(directory,{recursive:true,force:true});
+    if(proxy)await new Promise(resolve=>proxy.close(resolve));if(scheduler)await new Promise(resolve=>scheduler.close(resolve));await db.end();await rm(directory,{recursive:true,force:true});
   }
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});
