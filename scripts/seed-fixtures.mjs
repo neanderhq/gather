@@ -21,7 +21,7 @@ const heading = (id, value) => block(id, "heading", value, { level: 2 });
 const paragraph = (id, value) => block(id, "paragraph", value);
 const bullet = (id, value) => block(id, "bulletListItem", value);
 export const fixturePages = [
-  { id: id(1), title: "Welcome to Pages", slug: "welcome-to-pages", space: 0, tags: ["onboarding"], content: [
+  { id: id(1), title: "Welcome to Marginwood", slug: "welcome-to-pages", space: 0, tags: ["onboarding"], content: [
     heading("welcome-title", "A shared home for your team's knowledge"),
     paragraph("welcome-intro", "Welcome to the Northstar Studio example workspace. These people, projects and documents are fictional; make them your own."),
     heading("welcome-start", "Start here"),

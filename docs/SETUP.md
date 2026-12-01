@@ -1,4 +1,4 @@
-# Pages setup
+# Marginwood setup
 
 Follow the current [README](../README.md) for locked install, local PostgreSQL,
 generated credentials, migrations, fictional seeding and startup. The application

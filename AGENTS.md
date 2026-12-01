@@ -1,7 +1,7 @@
-# Pages development
+# Marginwood development
 
 Read `README.md`, [development](docs/development.md), [testing](docs/testing.md)
-and [limitations](docs/limitations.md) first. Pages is a React/Vite client with a
+and [limitations](docs/limitations.md) first. Marginwood is a React/Vite client with a
 Node TypeScript API, Better Auth and Drizzle. Unit/development databases may use
 PGlite; the published application uses real PostgreSQL.
 

@@ -1,14 +1,14 @@
-# Pages
+# Marginwood
 
 An open-source team wiki inspired by Notion. Write rich pages, organize them in a
 page tree and team spaces, and keep your team's knowledge, discussion and review
 history together.
 
-Pages is a [Neander](https://neander.ai) template application. Use its source to
+Marginwood is a [Neander](https://neander.ai) template application. Use its source to
 start your own project, customize it and deploy through ordinary Publish. It is
 MIT-licensed and independent of Notion.
 
-![Pages document editor](.neander/screenshots/document.png)
+![Marginwood document editor](.neander/screenshots/document.png)
 
 ## What is included
 
