@@ -1,4 +1,4 @@
-# Marginwood verification scope
+# Gather verification scope
 
 Run the commands in [testing](testing.md) against an exact source revision.
 Check login/workspace isolation, roles/page grants, rich content and tables,

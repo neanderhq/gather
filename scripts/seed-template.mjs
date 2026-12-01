@@ -48,7 +48,7 @@ async function main() {
     await client.query("INSERT INTO invitations (id,company_id,email,token_hash,role,invited_by,expires_at) VALUES ($1,$2,'teammate@pages.test',$3,'editor',$4,NOW()+INTERVAL '48 hours')", [randomUUID(),demo.companyId,createHash('sha256').update(randomBytes(32)).digest('hex'),demo.users[0].id]);
     await client.query("INSERT INTO audit_events (id,company_id,actor,action,target) VALUES ($1,$2,$3,'company.created',$3)", [randomUUID(),demo.companyId,demo.users[0].id]);
     await client.query("COMMIT");
-    console.info("Initialized fictional Marginwood workspace: 3 roles, 2 spaces, 7 documents, discussion and in-app notification. Use your generated DEMO_PASSWORD.");
+    console.info("Initialized fictional Gather workspace: 3 roles, 2 spaces, 7 documents, discussion and in-app notification. Use your generated DEMO_PASSWORD.");
   } catch (error) {
     await client.query("ROLLBACK");
     throw error;
