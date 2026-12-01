@@ -1,5 +1,6 @@
 import { createHmac, randomUUID } from "node:crypto";
 import { and, eq, like } from "drizzle-orm";
+import { hashPassword, verifyPassword } from "better-auth/crypto";
 import type { Database, Transaction } from "./database.ts";
 import { fail } from "./http.ts";
 import type { IdentityPlatform, NativeAccount } from "./identity-platform.ts";
@@ -10,8 +11,14 @@ type Binding = typeof managedIdentities.$inferSelect;
 type Registration = { email: string; name: string; password: string; inviteToken?: string; companyName?: string };
 
 export function createManagedIdentity(db: Database, provider: IdentityPlatform, secret: string) {
-  const proof = (scope: string, fields: unknown[]) => createHmac("sha256", secret)
-    .update(JSON.stringify([scope, ...fields])).digest("hex");
+  function registrationScope(data: Omit<Registration, "password">) {
+    return createHmac("sha256", secret)
+      .update(JSON.stringify(["registration", data.email, data.name, data.companyName, data.inviteToken])).digest("hex");
+  }
+  async function matchesRegistration(binding: Binding, scope: string, password: string) {
+    const [reservedScope, hash] = binding.registrationProof?.split("$") ?? [];
+    return reservedScope === scope && !!hash && await verifyPassword({ hash, password });
+  }
   async function native<T>(operation: () => Promise<T>): Promise<T> {
     try { return await operation(); }
     catch { return fail(503, "Managed identity could not confirm the request. Try again."); }
@@ -62,7 +69,7 @@ export function createManagedIdentity(db: Database, provider: IdentityPlatform, 
 
   async function register(data: Registration,
       authorize: (tx: Transaction) => Promise<void>, enroll: (tx: Transaction, userId: string) => Promise<void>) {
-    const registrationProof = proof("registration", [data.email, data.name, data.companyName, data.inviteToken, data.password.normalize("NFKC")]);
+    const scope = registrationScope({ email: data.email, name: data.name, companyName: data.companyName, inviteToken: data.inviteToken });
     const userId = await db.transaction(async tx => {
       const [prior] = await tx.select().from(managedIdentities).where(eq(managedIdentities.email, data.email)).for("update");
       const [actor] = await tx.select({ id: user.id }).from(user).where(eq(user.email, data.email));
@@ -72,16 +79,20 @@ export function createManagedIdentity(db: Database, provider: IdentityPlatform, 
           await authorize(tx);
           return fail(409, "An account with this email already exists. Sign in instead.");
         }
-        if (binding.registrationProof !== registrationProof) return fail(409, "Resume the previous registration with the same details.");
+        if (!await matchesRegistration(binding, scope, data.password)) return fail(409, "Resume the previous registration with the same details.");
         return binding.userId;
       }
       await authorize(tx);
       if (actor) return fail(409, "An account with this email already exists. Sign in instead.");
-      await tx.insert(managedIdentities).values({
-        userId: randomUUID(), email: data.email, tenant: provider.tenant, registrationProof, phase: "reserved",
-      }).onConflictDoNothing();
+      const [inserted] = await tx.insert(managedIdentities).values({
+        userId: randomUUID(), email: data.email, tenant: provider.tenant, phase: "reserved",
+        registrationProof: `${scope}$${await hashPassword(data.password)}`,
+      }).onConflictDoNothing().returning({ userId: managedIdentities.userId });
+      if (inserted) return inserted.userId;
       const [reserved] = await tx.select().from(managedIdentities).where(eq(managedIdentities.email, data.email)).for("update");
-      if (!reserved || sameTenant(reserved).registrationProof !== registrationProof) return fail(409, "Resume the previous registration with the same details.");
+      if (!reserved || !await matchesRegistration(sameTenant(reserved), scope, data.password)) {
+        return fail(409, "Resume the previous registration with the same details.");
+      }
       return reserved.userId;
     });
     await db.transaction(async tx => {
@@ -136,19 +147,21 @@ export function createManagedIdentity(db: Database, provider: IdentityPlatform, 
     await tx.update(managedIdentities).set({ credentialEpoch: epoch }).where(eq(managedIdentities.userId, uid));
   }
 
-  async function credentialEpoch(actor: WikiUser, requestRecovery: boolean) {
+  async function credentialEpoch(actor: WikiUser, requestRecovery: boolean, password?: string) {
     await activeBinding(actor);
     return db.transaction(async tx => {
       const binding = await lockedBinding(tx, actor.id);
       const [pending] = await tx.select().from(managedPasswordChanges).where(eq(managedPasswordChanges.userId, actor.id));
       if (pending) {
-        if (requestRecovery) return { epoch: binding.credentialEpoch ?? "", changed: false };
-        return fail(401, "Finish your password reset before signing in.");
+        if (requestRecovery) return { epoch: binding.credentialEpoch ?? "", changed: false, authenticated: false };
+        if (password === undefined || pending.expiresAt > new Date()) return fail(401, "Finish your password reset before signing in.");
+        if (!await native(() => provider.authenticate(actor.id, actor.email, password))) return fail(401, "Invalid email or password.");
       }
       const credential = assigned(await native(() => provider.find(actor.id)), binding, true);
-      const changed = credential.epoch !== binding.credentialEpoch;
+      const changed = !!pending || credential.epoch !== binding.credentialEpoch;
       if (changed) await replaceCredentialEpoch(tx, actor.id, credential.epoch);
-      return { epoch: credential.epoch, changed };
+      if (pending) await tx.delete(managedPasswordChanges).where(eq(managedPasswordChanges.userId, actor.id));
+      return { epoch: credential.epoch, changed, authenticated: !!pending };
     });
   }
 
@@ -163,9 +176,11 @@ export function createManagedIdentity(db: Database, provider: IdentityPlatform, 
   }
 
   async function signIn(actor: WikiUser, password: string) {
-    const epoch = await authorizeSession(actor, false);
-    if (!await native(() => provider.authenticate(actor.id, actor.email, password))) return fail(401, "Invalid email or password.");
-    return epoch;
+    const result = await credentialEpoch(actor, false, password);
+    if (!result.authenticated && !await native(() => provider.authenticate(actor.id, actor.email, password))) {
+      return fail(401, "Invalid email or password.");
+    }
+    return result.epoch;
   }
 
   async function checkSessionIssue(tx: Transaction, uid: string, epoch: string) {
@@ -184,14 +199,13 @@ export function createManagedIdentity(db: Database, provider: IdentityPlatform, 
     const [actor] = await db.select().from(user).where(eq(user.id, issued.value));
     if (!actor) return fail(400, "Invalid or expired reset token.");
     await activeBinding(actor);
-    const credentialProof = proof("reset", [actor.id, issued.id, password.normalize("NFKC")]);
     const valid = await db.transaction(async tx => {
       const binding = await lockedBinding(tx, actor.id);
       const [existing] = await tx.select().from(verification).where(eq(verification.id, issued.id));
       if (!existing || existing.expiresAt <= new Date()) return fail(400, "Invalid or expired reset token.");
       const [pending] = await tx.select().from(managedPasswordChanges).where(eq(managedPasswordChanges.userId, actor.id));
       if (pending && pending.expiresAt > now) {
-        if (pending.verificationId !== issued.id || pending.credentialProof !== credentialProof) {
+        if (pending.verificationId !== issued.id || !await verifyPassword({ hash: pending.credentialProof, password })) {
           return fail(409, "Resume the previous password change with the same link and password.");
         }
         return true;
@@ -203,7 +217,7 @@ export function createManagedIdentity(db: Database, provider: IdentityPlatform, 
           return false;
         }
       }
-      const intent = { userId: actor.id, verificationId: issued.id, expiresAt: issued.expiresAt, credentialProof };
+      const intent = { userId: actor.id, verificationId: issued.id, expiresAt: issued.expiresAt, credentialProof: await hashPassword(password) };
       await tx.insert(managedPasswordChanges).values(intent)
         .onConflictDoUpdate({ target: managedPasswordChanges.userId, set: intent });
       return true;
@@ -212,7 +226,7 @@ export function createManagedIdentity(db: Database, provider: IdentityPlatform, 
     await db.transaction(async tx => {
       const binding = await lockedBinding(tx, actor.id);
       const [pending] = await tx.select().from(managedPasswordChanges).where(eq(managedPasswordChanges.userId, actor.id));
-      if (!pending || pending.verificationId !== issued.id || pending.credentialProof !== credentialProof || pending.expiresAt <= new Date()) {
+      if (!pending || pending.verificationId !== issued.id || !await verifyPassword({ hash: pending.credentialProof, password }) || pending.expiresAt <= new Date()) {
         return fail(400, "Invalid or expired reset token.");
       }
       if (!await native(() => provider.authenticate(actor.id, actor.email, password))) {

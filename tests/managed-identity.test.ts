@@ -6,7 +6,7 @@ import { createApp } from "../server/app.ts";
 import { openDatabase } from "../server/database.ts";
 import type { IdentityPlatform, NativeAccount } from "../server/identity-platform.ts";
 import type { Mail } from "../server/mail.ts";
-import { account, companies, managedIdentities, memberships, session, user, verification } from "../server/schema.ts";
+import { account, companies, managedIdentities, managedPasswordChanges, memberships, session, user, verification } from "../server/schema.ts";
 
 const origin = "https://wiki-identity.example.test";
 const secret = "local-managed-identity-fixture-only-secret";
@@ -143,16 +143,39 @@ test("managed cutover retains original UID, recovery, transaction and replay bou
       assert.equal(writes.get(uid),1);
     });
 
+    await context.test("native sign-in resolves an expired interrupted reset without reapplying a password", async () => {
+      const prior = client(), next = replacement + " after expiry";
+      assert.equal((await prior("/api/auth/sign-in/email",{email,password:replacement})).status,200);
+      assert.equal((await resetRequest(email)).status,200);
+      const token = tokenOf();
+      const [binding] = await db.select().from(managedIdentities).where(eq(managedIdentities.userId,uid));
+      await db.execute(sql`ALTER TABLE managed_identities ADD CONSTRAINT identity_reset_expiry_finalize
+        CHECK (email <> 'legacy-owner@example.test' OR credential_epoch = '2') NOT VALID`);
+      assert.equal(binding.credentialEpoch,"2");
+      assert.equal((await reset(token,next)).status,500);
+      assert.equal(writes.get(uid),2);
+      await db.execute(sql`ALTER TABLE managed_identities DROP CONSTRAINT identity_reset_expiry_finalize`);
+      await db.update(managedPasswordChanges).set({expiresAt:new Date(0)}).where(eq(managedPasswordChanges.userId,uid));
+      await db.update(verification).set({expiresAt:new Date(0)}).where(eq(verification.identifier,`reset-password:${token}`));
+      app = openApp(provider);
+      assert.equal((await login(email,replacement)).status,401);
+      assert.equal((await login(email,next)).status,200);
+      assert.equal(writes.get(uid),2);
+      assert.equal((await prior("/api/me")).status,401);
+      assert.equal((await reset(token,next)).status,400);
+      assert.equal(await db.$count(managedPasswordChanges,eq(managedPasswordChanges.userId,uid)),0);
+    });
+
     await context.test("an outside credential epoch invalidates old reset links and signed app sessions", async () => {
       const recent = client();
-      assert.equal((await recent("/api/auth/sign-in/email",{email,password:replacement})).status,200);
+      assert.equal((await recent("/api/auth/sign-in/email",{email,password:replacement+" after expiry"})).status,200);
       assert.equal((await resetRequest(email)).status,200);
       const stale = tokenOf();
       await provider.setPassword(uid,"New password at assigned tenant 44");
       assert.equal((await reset(stale)).status,400);
       assert.equal((await recent("/api/me")).status,401);
       assert.equal((await reset(stale)).status,400);
-      assert.equal((await login(email,replacement)).status,401);
+      assert.equal((await login(email,replacement+" after expiry")).status,401);
     });
 
     await context.test("a failed local workspace commit leaves only a disabled reservation; activation can resume and never adopt other inputs", async () => {
