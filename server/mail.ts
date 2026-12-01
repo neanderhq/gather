@@ -1,3 +1,5 @@
+import { renderGatherEmail } from "./mail-template.ts";
+
 export type Mail = {
   to: string;
   kind: "invitation" | "password-reset" | "mention" | "review-reminder";
@@ -5,6 +7,7 @@ export type Mail = {
   company?: string;
   pageTitle?: string;
   idempotencyKey?: string;
+  legacyTextOnly?: boolean;
 };
 export interface MailProvider {
   kind: "console" | "delivery" | "test" | "unavailable";
@@ -56,11 +59,38 @@ function unavailableMailProvider(message?: string, warningMode?: string): MailPr
   };
 }
 
-function contentFor(message: Mail) {
-  if (message.kind === "invitation") return { subject: `You’re invited to ${message.company ?? "Gather"}`, text: `You have been invited to ${message.company ?? "a Gather workspace"}. Accept the invitation: ${message.url}` };
-  if (message.kind === "password-reset") return { subject: "Reset your Gather password", text: `Use this link to reset your password: ${message.url}` };
-  if (message.kind === "mention") return { subject: `You were mentioned on ${message.pageTitle ?? "a page"}`, text: `You were mentioned on “${message.pageTitle ?? "a page"}”${message.company ? ` in ${message.company}` : ""}. View it here: ${message.url}` };
-  return { subject: `A page is due for review: ${message.pageTitle ?? "Untitled"}`, text: `The page “${message.pageTitle ?? "Untitled"}”${message.company ? ` in ${message.company}` : ""} is due for review. Open it here: ${message.url}` };
+function copyFor(message: Mail) {
+  if (message.kind === "invitation") return {
+    subject: `You’re invited to ${message.company ?? "Gather"}`,
+    context: `You have been invited to ${message.company ?? "a Gather workspace"}.`,
+    action: "Accept invitation",
+    textAction: " Accept the invitation",
+  };
+  if (message.kind === "password-reset") return {
+    subject: "Reset your Gather password",
+    context: "Use this link to reset your password",
+    action: "Reset password",
+    textAction: "",
+  };
+
+  const workspace = message.company ? ` in ${message.company}` : "";
+  if (message.kind === "mention") {
+    const pageTitle = message.pageTitle ?? "a page";
+    return {
+      subject: `You were mentioned on ${pageTitle}`,
+      context: `You were mentioned on “${pageTitle}”${workspace}.`,
+      action: "View page",
+      textAction: " View it here",
+    };
+  }
+
+  const pageTitle = message.pageTitle ?? "Untitled";
+  return {
+    subject: `A page is due for review: ${pageTitle}`,
+    context: `The page “${pageTitle}”${workspace} is due for review.`,
+    action: "Open page for review",
+    textAction: " Open it here",
+  };
 }
 
 export function createResendMailProvider(apiKey: string, from: string, fetcher: typeof fetch = fetch): MailProvider {
@@ -69,13 +99,15 @@ export function createResendMailProvider(apiKey: string, from: string, fetcher: 
   return {
     kind: "delivery",
     async send(message) {
-      const content = contentFor(message);
+      const copy = copyFor(message);
       let response: Response;
       try {
+        const text = `${copy.context}${copy.textAction}: ${message.url}`;
+        const alternatives = message.legacyTextOnly ? {} : { html: renderGatherEmail(copy, message.url) };
         response = await fetcher("https://api.resend.com/emails", {
           method: "POST",
           headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", ...(message.idempotencyKey ? { "Idempotency-Key": message.idempotencyKey } : {}) },
-          body: JSON.stringify({ from: sender, to: [message.to], ...content }),
+          body: JSON.stringify({ from: sender, to: [message.to], subject: copy.subject, text, ...alternatives }),
         });
       } catch {
         throw new MailDeliveryError("Email could not be delivered. Check the provider connection and retry.");

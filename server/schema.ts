@@ -154,6 +154,7 @@ export const notifications = pgTable("notifications", {
   kind: text("kind", { enum: ["mention", "comment", "access", "review_due"] }).notNull(), pageId: uuid("page_id"), actorId: text("actor_id"), threadId: uuid("thread_id"),
   dedupeKey: text("dedupe_key"), emailStatus: text("email_status", { enum: ["not_applicable", "pending", "sending", "sent", "failed", "unavailable"] }).notNull().default("not_applicable"),
   emailError: text("email_error"), emailAttempts: integer("email_attempts").notNull().default(0), emailAttemptedAt: time("email_attempted_at"),
+  emailLegacyText: boolean("email_legacy_text"),
   createdAt: time("created_at").notNull().defaultNow(), readAt: time("read_at"),
 }, table => [foreignKey({ columns: [table.companyId, table.recipientId], foreignColumns: [memberships.companyId, memberships.userId] }),
   foreignKey({ columns: [table.companyId, table.pageId], foreignColumns: [pages.companyId, pages.id] }).onDelete("cascade"),
