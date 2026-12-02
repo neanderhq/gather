@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createMailProviderFromEnvironment, createResendMailProvider, MailUnavailableError, type Mail } from "../server/mail.ts";
+import { MailUnavailableError, type Mail } from "../server/mail.ts";
+import { createMailProviderFromEnvironment, createResendMailProvider } from "./fixtures/legacy-mail.ts";
 
 test("Resend configuration stays server-side and sends text and HTML with the existing idempotency key", async () => {
   const originalFetch = globalThis.fetch;

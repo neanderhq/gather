@@ -1,3 +1,4 @@
+import { managedEmailLabels, type ManagedEmailStatus } from "./email-status";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from "react";
 import { Archive, Bell, BookOpen, Check, Clock, ClipboardCheck, FileText, FolderUp, Home, LoaderCircle, LogOut, Menu, Plus, RotateCcw, Search, Settings, Star, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -275,7 +276,7 @@ export function PagesWorkspace({ identity, path, navigate, logout }: { identity:
             : view === "search" ? <SearchView api={collaboration} members={workspace?.members ?? []} spaces={spaces} onOpen={open}/>
             : view === "inbox" ? <InboxView key={companyId} api={collaboration} feed={notificationFeed} onOpen={openNotificationPage}/>
             : view === "review-due" ? <ReviewDueView api={collaboration} onOpen={open}/>
-            : <HomeView companyName={companyName} recent={lists?.recent ?? []} pages={lists?.pages ?? []} busy={!lists} canCreate={canManagePages} onOpen={open} onCreate={() => void createPage({ spaceId: null })}/>}
+            : <HomeView companyName={companyName} recent={lists?.recent ?? []} pages={lists?.pages ?? []} busy={!lists} canCreate={canManagePages} onOpen={open} onCreate={() => void createPage({ spaceId: null })} onSetUpSpace={currentCompany?.role === "admin" ? () => go("/settings?section=spaces") : undefined}/>}
         </div></main></>}
     </div>
     {sharing && <PermissionsPanel key={`${companyId}:${sharing.kind}:${sharing.id}`} api={client} target={sharing} members={workspace?.members ?? []} groups={workspace?.groups ?? []} onClose={() => setSharing(null)} onSaved={async () => { setPageVersion(value => value + 1); setLists(null); try { await reload(); } catch (failure) { setLoadError(message(failure)); throw failure; } }}/>}
@@ -364,7 +365,7 @@ function InboxView({ api, feed, onOpen }: { api: ReturnType<typeof collabApi>; f
     setEmailError("");
     await feed.mutate(async () => {
       const result = await api.retryNotificationEmail(item.id);
-      if (!result.ok) setEmailError(result.emailError ?? "Email delivery failed. Please retry.");
+      if (!result.ok && result.emailError) setEmailError(result.emailError);
     });
   }
   const labels: Record<Notification["kind"], string> = { mention: "mentioned you", comment: "commented on a page", access: "changed page access", review_due: "page review is due" };
@@ -372,7 +373,7 @@ function InboxView({ api, feed, onOpen }: { api: ReturnType<typeof collabApi>; f
     <div className="wiki-section-heading"><div><span className="wiki-page-icon"><Bell size={25}/></span><h1>Notifications</h1><p>Mentions, comments, access changes and pages that need review.</p></div><Button variant="outline" disabled={busy || loading} onClick={() => void feed.refresh()}>{loading ? "Refreshing…" : "Refresh"}</Button>{notifications?.some(item => !item.readAt) && <Button variant="outline" disabled={busy || loading} onClick={() => void markAll()}>Mark all read</Button>}</div>
     {(error || emailError) && <div className="wiki-notice" role="alert">{error || emailError}{error && <Button variant="outline" size="sm" disabled={busy || loading} onClick={() => void feed.refresh()}>Retry notifications</Button>}</div>}
     {!notifications ? !error && <div className="wiki-loading" role="status"><LoaderCircle size={20} className="wiki-spinner"/>Loading notifications…</div>
-      : notifications.length ? <ul className="pw-inbox-list">{notifications.map(item => <li key={item.id} className={!item.readAt ? "pw-inbox-unread" : ""}><div><strong>{item.actorName ?? "Workspace"}</strong> {labels[item.kind]}{item.pageTitle && <>: <b>{item.pageTitle}</b></>}<small>{when(item.createdAt)}</small>{["mention", "review_due"].includes(item.kind) && <small>{item.emailStatus === "sent" ? "Email sent." : item.emailStatus === "failed" || item.emailStatus === "unavailable" ? item.emailError ?? "Email delivery failed." : item.emailStatus === "sending" || item.emailStatus === "pending" ? "Email is being delivered…" : ""}</small>}</div>{item.pageId && <Button variant="outline" size="sm" disabled={busy} onClick={() => void markRead(item, true)}>Open page</Button>}{(item.emailStatus === "failed" || item.emailStatus === "unavailable") && <Button variant="outline" size="sm" disabled={busy} onClick={() => void retryEmail(item)}>Retry email</Button>}{!item.readAt && <Button variant="ghost" size="sm" disabled={busy} onClick={() => void markRead(item, false)}>Mark read</Button>}</li>)}</ul>
+      : notifications.length ? <ul className="pw-inbox-list">{notifications.map(item => <li key={item.id} className={!item.readAt ? "pw-inbox-unread" : ""}><div><strong>{item.actorName ?? "Workspace"}</strong> {labels[item.kind]}{item.pageTitle && <>: <b>{item.pageTitle}</b></>}<small>{when(item.createdAt)}</small>{["mention", "review_due"].includes(item.kind) && <small>{item.emailError ?? (item.emailStatus in managedEmailLabels ? managedEmailLabels[item.emailStatus as ManagedEmailStatus] : item.emailStatus === "sent" ? "Email sent." : item.emailStatus === "sending" ? "Email is being delivered…" : "")}</small>}</div>{item.pageId && <Button variant="outline" size="sm" disabled={busy} onClick={() => void markRead(item, true)}>Open page</Button>}{(item.emailStatus === "failed" || item.emailStatus === "unavailable") && <Button variant="outline" size="sm" disabled={busy} onClick={() => void retryEmail(item)}>Retry email</Button>}{!item.readAt && <Button variant="ghost" size="sm" disabled={busy} onClick={() => void markRead(item, false)}>Mark read</Button>}</li>)}</ul>
       : <div className="wiki-empty"><span className="wiki-empty-icon"><Bell size={28}/></span><h2>You’re all caught up.</h2><p>New mentions and page updates will appear here.</p></div>}
   </>;
 }
@@ -389,16 +390,24 @@ function ReviewDueView({ api, onOpen }: { api: ReturnType<typeof collabApi>; onO
   </>;
 }
 
-function HomeView({ companyName, recent, pages, busy, canCreate, onOpen, onCreate }: { companyName: string; recent: PageLink[]; pages: TreePage[]; busy: boolean; canCreate: boolean; onOpen: (id: string) => void; onCreate: () => void }) {
+function HomeView({ companyName, recent, pages, busy, canCreate, onOpen, onCreate, onSetUpSpace }: { companyName: string; recent: PageLink[]; pages: TreePage[]; busy: boolean; canCreate: boolean; onOpen: (id: string) => void; onCreate: () => void; onSetUpSpace?: () => void }) {
   const visited = recent.length > 0;
   const updatedPages = [...pages].sort((left, right) => Date.parse(right.updatedAt) - Date.parse(left.updatedAt)).slice(0, 8);
   const shownPages: { id: string; title: string; updatedAt: string | null }[] = visited
     ? recent.slice(0, 8).map(({ id, title }) => ({ id, title, updatedAt: null }))
     : updatedPages.map(({ id, title, updatedAt }) => ({ id, title, updatedAt }));
   return <>
-    <div className="wiki-section-heading"><div><span className="wiki-page-icon"><BookOpen size={27} strokeWidth={1.6}/></span><h1>{companyName}</h1><p>Your team’s pages, all in one place.</p></div>{canCreate && <Button disabled={busy} onClick={onCreate}><Plus size={16}/>New page</Button>}</div>
+    <div className="wiki-section-heading"><div><span className="wiki-page-icon"><BookOpen size={27} strokeWidth={1.6}/></span><h1>{companyName}</h1><p>Your team’s pages, all in one place.</p></div>{canCreate && shownPages.length > 0 && <Button disabled={busy} onClick={onCreate}><Plus size={16}/>New page</Button>}</div>
     {shownPages.length ? <><div className="wiki-section-line"><h2>{visited ? "Recently visited" : "Recently updated team pages"}</h2></div><ul className="pw-card-list">{shownPages.map(page => <li key={page.id}><button type="button" onClick={() => onOpen(page.id)}><FileText size={16}/><span>{page.title || "Untitled"}{page.updatedAt && <small>Updated {new Date(page.updatedAt).toLocaleDateString()}</small>}</span></button></li>)}</ul></>
-      : <div className="wiki-empty"><span className="wiki-empty-icon"><FileText size={30}/></span><h2>Start your first page.</h2><p>Write down how your team works. Pages can hold headings, lists, tables, code, images and files.</p>{canCreate && <Button variant="outline" disabled={busy} onClick={onCreate}><Plus size={16}/>New page</Button>}</div>}
+      : <div className="wiki-empty">
+          <span className="wiki-empty-icon"><FileText size={30}/></span>
+          <h2>{canCreate ? "Start your first page." : "No pages to read yet."}</h2>
+          <p>{canCreate ? "Start a shared handbook page, or set up a space for a team’s documents." : "Shared pages will appear here when you have access to them."}</p>
+          {canCreate && <div className="pw-first-actions">
+            <Button disabled={busy} onClick={onCreate}><Plus size={16}/>Create first page</Button>
+            {onSetUpSpace && <Button variant="outline" disabled={busy} onClick={onSetUpSpace}>Set up a team space</Button>}
+          </div>}
+        </div>}
   </>;
 }
 

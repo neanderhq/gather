@@ -1,3 +1,4 @@
+import type { ManagedEmailStatus } from "./email-status";
 import { api, apiPathSegment } from "./api.ts";
 import type { Block, Review } from "./pagesApi";
 
@@ -59,7 +60,7 @@ export type RevisionRow = { revision: number; authorId: string; authorName: stri
 export type ActivityRow = { id: string; action: string; detail: string | null; count: number; actorId: string; actorName: string; createdAt: string; updatedAt: string };
 export type LinkedPage = { id: string; title: string; slug: string; spaceId: string | null };
 export type SearchResult = LinkedPage & { spaceName: string | null; ownerId: string; ownerName: string; updatedAt: string; tags: string[]; snippet: string };
-export type Notification = { id: string; kind: "mention" | "comment" | "access" | "review_due"; pageId: string | null; pageTitle: string | null; threadId: string | null; actorId: string | null; actorName: string | null; createdAt: string; readAt: string | null; emailStatus: "not_applicable" | "pending" | "sending" | "sent" | "failed" | "unavailable"; emailError: string | null };
+export type Notification = { id: string; kind: "mention" | "comment" | "access" | "review_due"; pageId: string | null; pageTitle: string | null; threadId: string | null; actorId: string | null; actorName: string | null; createdAt: string; readAt: string | null; emailStatus: ManagedEmailStatus | "not_applicable" | "pending" | "sending" | "sent" | "failed" | "unavailable"; emailError: string | null };
 export type ReviewDuePage = LinkedPage & { ownerId: string; ownerName: string; reviewIntervalDays: number | null; lastReviewedAt: string | null; state: "stale"; dueAt: string };
 export type SearchFilters = { q?: string; ownerId?: string; spaceId?: string; tag?: string; updatedAfter?: string; updatedBefore?: string };
 export type AuditEvent = { id: string; actorId: string; actorName: string; action: string; target: string; targetLabel: string | null; timestamp: string };
