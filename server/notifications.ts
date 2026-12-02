@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { and, desc, eq, inArray, isNull, lt, or, sql } from "drizzle-orm";
-import { companies, groupMembers, notifications, pages, user } from "./schema.ts";
+import { companies, groupMembers, notifications, pages, user, managedEmailJobs } from "./schema.ts";
+import { managedEmailLabel, processManagedEmail, stageManagedEmail } from "./managed-email.ts";
 import { json } from "./http.ts";
 import { effectiveRole, visibleRoles, type PageRole } from "./permissions.ts";
 import { memberNames, notFound, uuidPattern, type Db, type RouteContext } from "./access.ts";
@@ -53,12 +54,53 @@ async function visibleNotifications(db: Db, companyId: string, userId: string) {
   return rows.filter(row => !row.pageId || roles.has(row.pageId));
 }
 
+const notificationKey = (id: string) => "wiki-notification-" + id;
+
+async function notificationEmailStatus(db: Db, row: Pick<typeof notifications.$inferSelect, "id" | "emailStatus" | "emailError" | "emailAttempts">, managed: boolean) {
+  if (managed) {
+    const [job] = await db.select({ status: managedEmailJobs.status }).from(managedEmailJobs).where(eq(managedEmailJobs.key, notificationKey(row.id)));
+    if (job) return { emailStatus: managedEmailLabel(job.status), emailError: null };
+    if (row.emailAttempts > 0 && !["sent", "not_applicable"].includes(row.emailStatus)) {
+      return { emailStatus: "uncertain" as const, emailError: "This email was attempted before the managed mail upgrade. Its acceptance cannot be confirmed." };
+    }
+  }
+  return { emailStatus: row.emailStatus, emailError: row.emailError };
+}
+
 export async function deliverNotificationEmail(db: Db, mail: MailProvider, origin: string, companyId: string, id: string, recipientId: string, now = new Date(), signal?: AbortSignal) {
+  if (mail.managed) {
+    const managed = mail.managed;
+    const row = await db.transaction(async tx => {
+      const [notice] = await tx.select().from(notifications).where(and(
+        eq(notifications.companyId, companyId), eq(notifications.id, id), eq(notifications.recipientId, recipientId),
+      )).for("update");
+      if (!notice) return notFound("Notification");
+      if (notice.emailStatus !== "pending" || notice.emailAttempts > 0 || !notice.pageId) return notice;
+      if (!await effectiveRole(tx, companyId, recipientId, notice.pageId)) {
+        await tx.update(notifications).set({ emailStatus: "not_applicable" }).where(eq(notifications.id, id));
+        return { ...notice, emailStatus: "not_applicable" as const };
+      }
+      const [details] = await tx.select({ email: user.email, pageTitle: pages.title, companyName: companies.name }).from(pages)
+        .innerJoin(companies, eq(companies.companyId, pages.companyId))
+        .innerJoin(user, eq(user.id, recipientId))
+        .where(and(eq(pages.companyId, companyId), eq(pages.id, notice.pageId)));
+      if (!details) return notice;
+      await stageManagedEmail(tx, managed.secret, notificationKey(id), id, {
+        to: details.email, company: details.companyName, pageTitle: details.pageTitle || "Untitled",
+        kind: notice.kind === "mention" ? "mention" : "review-reminder",
+        url: `${origin}/p/${notice.pageId}?company=${encodeURIComponent(companyId)}`,
+      }, new Date(now.getTime() + 60 * 60_000), now);
+      await tx.update(notifications).set({ emailStatus: "sending" }).where(eq(notifications.id, id));
+      return notice;
+    });
+    return notificationEmailStatus(db, row, true);
+  }
   const staleBefore = new Date(now.getTime() - 5 * 60_000);
-  const [claimed] = await db.update(notifications).set({ emailStatus: "sending", emailError: null, emailAttempts: sql`${notifications.emailAttempts} + 1`, emailAttemptedAt: now })
+  const [claimed] = await db.update(notifications).set({ emailStatus: "sending", emailError: null, emailAttempts: sql`${notifications.emailAttempts} + 1`, emailAttemptedAt: now,
+    emailLegacyText: sql`coalesce(${notifications.emailLegacyText}, ${notifications.emailAttempts} > 0)` })
     .where(and(eq(notifications.companyId, companyId), eq(notifications.id, id), eq(notifications.recipientId, recipientId),
       or(inArray(notifications.emailStatus, ["pending", "failed", "unavailable"]), and(eq(notifications.emailStatus, "sending"), lt(notifications.emailAttemptedAt, staleBefore)))))
-    .returning({ id: notifications.id, kind: notifications.kind, pageId: notifications.pageId, attempts: notifications.emailAttempts, createdAt: notifications.createdAt });
+    .returning({ id: notifications.id, kind: notifications.kind, pageId: notifications.pageId, attempts: notifications.emailAttempts, createdAt: notifications.createdAt, legacy: notifications.emailLegacyText });
   if (!claimed) return db.select({ emailStatus: notifications.emailStatus, emailError: notifications.emailError }).from(notifications)
     .where(and(eq(notifications.companyId, companyId), eq(notifications.id, id), eq(notifications.recipientId, recipientId))).then(rows => rows[0] ?? notFound("Notification"));
   try {
@@ -72,7 +114,8 @@ export async function deliverNotificationEmail(db: Db, mail: MailProvider, origi
       .where(and(eq(notifications.companyId, companyId), eq(notifications.id, id), eq(notifications.recipientId, recipientId)));
     if (!details || !claimed.pageId) throw new Error("The notification page is no longer available.");
     await mail.send({ to: details.email, kind: claimed.kind === "mention" ? "mention" : "review-reminder", company: details.companyName,
-      pageTitle: details.pageTitle ?? "Untitled", url: `${origin}/p/${claimed.pageId}?company=${encodeURIComponent(companyId)}`, idempotencyKey: `wiki-notification-${id}` }, signal ? { signal } : undefined);
+      pageTitle: details.pageTitle ?? "Untitled", url: `${origin}/p/${claimed.pageId}?company=${encodeURIComponent(companyId)}`, idempotencyKey: notificationKey(id),
+      ...(claimed.legacy ? { legacyTextOnly: true } : {}) }, signal ? { signal } : undefined);
     await db.update(notifications).set({ emailStatus: "sent", emailError: null }).where(and(eq(notifications.companyId, companyId), eq(notifications.id, id)));
     return { emailStatus: "sent" as const, emailError: null };
   } catch (error) {
@@ -108,7 +151,8 @@ export async function sweepReviewDueReminders(db: Db, mail: MailProvider, origin
 
 export async function deliverPendingNotificationEmails(db: Db, mail: MailProvider, origin: string, companyId: string, recipientId?: string) {
   const pending = await db.select({ id: notifications.id, recipientId: notifications.recipientId }).from(notifications)
-    .where(and(eq(notifications.companyId, companyId), eq(notifications.emailStatus, "pending"), recipientId ? eq(notifications.recipientId, recipientId) : undefined))
+    .where(and(eq(notifications.companyId, companyId), eq(notifications.emailStatus, "pending"),
+      mail.managed ? eq(notifications.emailAttempts, 0) : undefined, recipientId ? eq(notifications.recipientId, recipientId) : undefined))
     .orderBy(notifications.createdAt).limit(100);
   for (const notification of pending) await deliverNotificationEmail(db, mail, origin, companyId, notification.id, notification.recipientId);
 }
@@ -125,9 +169,9 @@ export async function notificationRoute({ db, method, companyId, userId, parts }
       .where(and(eq(pages.companyId, companyId), inArray(pages.id, pageIds)))).map(row => [row.id, row.title]) : []);
     const names = await memberNames(db, companyId);
     return json({
-      notifications: rows.map(row => ({ id: row.id, kind: row.kind, pageId: row.pageId, pageTitle: row.pageId ? titles.get(row.pageId) ?? "" : null, threadId: row.threadId,
+      notifications: await Promise.all(rows.map(async row => ({ id: row.id, kind: row.kind, pageId: row.pageId, pageTitle: row.pageId ? titles.get(row.pageId) ?? "" : null, threadId: row.threadId,
         actorId: row.actorId, actorName: row.actorId ? names.get(row.actorId) ?? "Former member" : null, createdAt: row.createdAt, readAt: row.readAt,
-        emailStatus: row.emailStatus, emailError: row.emailError })),
+        ...await notificationEmailStatus(db, row, Boolean(mail.managed)) }))),
       unread: all.filter(row => !row.readAt).length,
     });
   }
@@ -141,6 +185,12 @@ export async function notificationRoute({ db, method, companyId, userId, parts }
     if (!uuidPattern.test(id)) return notFound("Notification");
     await visibleNotifications(db, companyId, userId).then(rows => rows.find(row => row.id === id) ?? notFound("Notification"));
     const result = await deliverNotificationEmail(db, mail, origin, companyId, id, userId);
+    if (mail.managed) {
+      await processManagedEmail(db, mail.managed, new Date(), notificationKey(id));
+      const [row] = await db.select().from(notifications).where(eq(notifications.id, id));
+      const status = await notificationEmailStatus(db, row, true);
+      return json({ ok: status.emailStatus === "accepted" || status.emailStatus === "sent", ...status });
+    }
     return json({ ok: result.emailStatus === "sent", emailStatus: result.emailStatus, emailError: result.emailError });
   }
   if (parts.length === 2 && parts[1] === "read-all" && method === "POST") {

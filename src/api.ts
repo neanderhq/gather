@@ -1,3 +1,4 @@
+import type { ManagedEmailStatus } from "./email-status";
 export class ApiError extends Error {
   status: number;
   constructor(message: string, status: number) { super(message); this.status = status; }
@@ -27,5 +28,5 @@ export type Workspace = {
   groups: { id: string; name: string }[];
   groupMembers: { groupId: string; userId: string }[];
   spaces: { id: string; name: string; createdBy: string; createdAt: string }[];
-  invitations: { id: string; email: string; expiresAt: string; usedAt: string | null; role: WorkspaceRole }[];
+  invitations: { id: string; email: string; expiresAt: string; usedAt: string | null; role: WorkspaceRole; emailStatus?: ManagedEmailStatus }[];
 };

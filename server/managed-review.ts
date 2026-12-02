@@ -7,6 +7,7 @@ import { insertReviewReminder, reviewState } from "./review.ts";
 import { deliverNotificationEmail } from "./notifications.ts";
 import type { Database } from "./database.ts";
 import type { MailProvider } from "./mail.ts";
+import { processManagedEmail } from "./managed-email.ts";
 
 export const reviewCallbackPath = "/api/internal/review-reminders";
 const scheduleName = "wiki-review-reminders";
@@ -86,9 +87,11 @@ export async function processReviewBatch(db: Database, mail: MailProvider, origi
     .from(notifications).innerJoin(pages, and(eq(pages.companyId, notifications.companyId), eq(pages.id, notifications.pageId),
       eq(pages.ownerId, notifications.recipientId)))
     .where(and(eq(notifications.kind, "review_due"), eq(notifications.emailStatus, "pending"),
+      mail.managed ? eq(notifications.emailAttempts, 0) : undefined,
       or(isNull(notifications.emailAttemptedAt), lt(notifications.emailAttemptedAt, cutoff)), isNull(pages.archivedAt), dueAsOf(now)))
     .orderBy(asc(notifications.createdAt), asc(notifications.id)).limit(2);
   const [first] = pending;
   if (first) await deliverNotificationEmail(db, mail, origin, first.companyId, first.id, first.recipientId, now, AbortSignal.timeout(6_000));
-  return { created: discovery.created, more: discovery.more || pending.length > 1 };
+  const reconciled = mail.managed && await processManagedEmail(db, mail.managed, now);
+  return { created: discovery.created, more: discovery.more || pending.length > 1 || Boolean(reconciled) };
 }

@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { mkdtemp, mkdir, readFile, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -12,11 +12,69 @@ import { setTimeout as delay } from "node:timers/promises";
 import { chromium, request } from "playwright";
 import { Client } from "pg";
 import { demo, fixturePages } from "./seed-fixtures.mjs";
+import { startManagedEmailFixture } from "./verification/managed-email-fixture.mjs";
 import { startIdentityFixture } from "./verification/identity-fixture.mjs";
 const exec = promisify(execFile);
 async function json(response, status=200) {
   assert.equal(response.status(), status, await response.text());
   return response.json();
+}
+// Someone without an account must see how to create one. Either choice must join the inviting workspace.
+async function verifyInvitation(browser,origin,db,invitedBy,admin,mail) {
+  const contexts=[],password="Fixture-"+randomUUID();
+  async function invite(email) {
+    if (mail) {
+      const response = await json(await admin.post(`/api/companies/${demo.companyId}/invitations`, {data:{email,role:"editor"}}));
+      assert.equal(response.emailRequested,true);
+      const payload=[...mail.jobs.values()].find(job=>job.message.to===email)?.message;
+      assert.match(payload?.html ?? "",/Accept invitation/);
+      return payload.text.split(" ").at(-1);
+    }
+    // This check has no mail provider, so add the pending invitation to its disposable database.
+    const token=randomBytes(32).toString("hex");
+    await db.query("INSERT INTO invitations (id,company_id,email,token_hash,role,invited_by,expires_at) VALUES ($1,$2,$3,$4,'editor',$5,now()+interval '1 hour')",
+      [randomUUID(),demo.companyId,email,createHash("sha256").update(token).digest("hex"),invitedBy]);
+    return `${origin}/invite#token=${token}`;
+  }
+  async function phone() {
+    const context=await browser.newContext({ignoreHTTPSErrors:true,viewport:{width:390,height:844}});contexts.push(context);
+    const page=await context.newPage();page.setDefaultTimeout(20000);return page;
+  }
+  async function assertJoined(page,workspaces) {
+    await page.waitForURL(url=>url.pathname!=="/invite");
+    const {companies}=await json(await page.request.get(`${origin}/api/me`));
+    assert.equal(companies.length,workspaces);
+    assert.equal(companies.find(company=>company.companyId===demo.companyId)?.role,"editor");
+  }
+  try {
+    const newEmail=`invited-${randomUUID()}@pages.test`,newLink=await invite(newEmail),page=await phone();
+    await page.goto(newLink);
+    const join=page.getByRole("button",{name:"Create account & join",exact:true});
+    await join.waitFor();
+    assert.equal(await page.getByLabel("Work email",{exact:true}).inputValue(),newEmail);
+    await page.getByRole("button",{name:"Sign in",exact:true}).click();
+    await page.getByText("Sign in to accept your invitation.",{exact:true}).waitFor();
+    assert.equal(page.url(),newLink,"Switching to Sign in must keep the invitation");
+    assert.equal(await page.getByLabel("Work email",{exact:true}).inputValue(),newEmail);
+    await page.getByRole("button",{name:"Create an account",exact:true}).click();
+    await join.waitFor();assert.equal(page.url(),newLink);
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1));
+    await page.getByLabel("Your name",{exact:true}).fill("Invited test user");
+    await page.getByLabel("Password",{exact:true}).fill(password);
+    await join.click();
+    await assertJoined(page,1);
+
+    const existingEmail=`existing-${randomUUID()}@pages.test`,existing=await phone();
+    await json(await existing.request.post(`${origin}/api/register`,{headers:{origin},data:{name:"Existing test user",companyName:"Existing test workspace",email:existingEmail,password}}));
+    await existing.context().clearCookies();
+    await existing.goto(await invite(existingEmail));
+    await existing.getByRole("button",{name:"Sign in",exact:true}).click();
+    await existing.getByText("Sign in to accept your invitation.",{exact:true}).waitFor();
+    await existing.getByLabel("Password",{exact:true}).fill(password);
+    await existing.getByRole("button",{name:"Sign in",exact:true}).click();
+    await existing.getByRole("button",{name:"Accept invitation",exact:true}).click();
+    await assertJoined(existing,2);
+  } finally { for(const context of contexts)await context.close(); }
 }
 async function main() {
   const image=process.env.NEANDER_TEMPLATE_IMAGE, database=process.env.NEANDER_TEMPLATE_TEST_DATABASE_URL;
@@ -32,7 +90,7 @@ async function main() {
   const directory=await mkdtemp(join(tmpdir(),"pages-image-check-"));
   const name="pages-image-check-"+randomUUID().slice(0,12), contexts=[];
   const db=new Client({connectionString:database});await db.connect();
-  let browser,proxy,scheduler,identity,started=false,upstreamPort;
+  let browser,proxy,scheduler,identity,mail,started=false,upstreamPort;
   const registrations=[];
   let configuredSchedule;
   async function ready() {
@@ -91,12 +149,14 @@ async function main() {
     });
     await new Promise((resolve,reject)=>{scheduler.once("error",reject);scheduler.listen(0,"127.0.0.1",resolve);});
     identity=await startIdentityFixture();
+    if (process.env.WIKI_VERIFY_WITHOUT_MANAGED_EMAIL !== "1") mail=await startManagedEmailFixture();
     const runtimeDatabase=new URL(database);runtimeDatabase.hostname=containerHost;
     const bundle=join(directory,"environment");
     await writeFile(bundle,[
       `DATABASE_URL=${runtimeDatabase.href}`,`APP_URL=${origin}`,`BETTER_AUTH_SECRET=${secret}`,`DEMO_PASSWORD=${password}`,
       "AWS_REGION=ap-south-1",`AWS_SCHEDULER_GROUP=${scheduleGroup}`,`AWS_SCHEDULER_EXECUTION_ROLE_ARN=${invokeRole}`,
-      `WIKI_REVIEW_FUNCTION_ARN=${functionArn}`,...identity.env,"",
+      `WIKI_REVIEW_FUNCTION_ARN=${functionArn}`,...identity.env,
+      ...(mail ? [`NEANDER_EMAIL_API_URL=http://${containerHost}:${mail.server.address().port}`] : []),"",
     ].join("\n"),{mode:0o644});
     const networking=process.platform==="linux" ? ["--network","host","--env",`PORT=${Number(configured.port || 8080)}`] : ["--publish","127.0.0.1::8080"];
     // The SDK signs real Scheduler API requests. This isolated endpoint and
@@ -134,7 +194,13 @@ async function main() {
     await json(await editor.get(`${base}/${restricted.id}`));
     await json(await viewer.post(base,{data:{title:"Viewer must not create",spaceId:demo.spaces[0].id}}),404);
     await json(await admin.post(base,{headers:{origin:"https://other.apps.neander.ai"},data:{title:"Cross-origin must not create",spaceId:demo.spaces[0].id}}),403);
-    await json(await anonymous.post("/api/auth/request-password-reset",{data:{email:"admin@pages.test"}}),503);
+    await json(await anonymous.post("/api/auth/request-password-reset",{data:{email:"admin@pages.test"}}),mail ? 200 : 503);
+    if (mail) {
+      const reset=[...mail.jobs.values()].find(job=>job.message.subject==="Reset your Gather password");
+      assert.match(reset?.message.html ?? "",/Reset password/);
+      assert.equal(reset.message.to,"admin@pages.test");
+      await json(await admin.post(`${base}/${restricted.id}/comments`,{data:{body:"Please check this @editor."}}));
+    }
     const outsider=await client();
     await json(await outsider.post("/api/register",{data:{name:"Independent test user",companyName:"Independent test workspace",email:`independent-${randomUUID()}@pages.test`,password}}));
     assert.notEqual((await json(await outsider.get("/api/me"))).companies[0].companyId,demo.companyId);
@@ -144,6 +210,7 @@ async function main() {
     const publicView=await anonymous.get(snapshot.url);assert.equal(publicView.status(),200);assert.match(await publicView.text(),/Welcome to Gather/);
     await json(await admin.delete(`${base}/${welcome.id}/public-snapshot`,{data:{}}));assert.equal((await anonymous.get(snapshot.url)).status(),404);
     browser=await chromium.launch();
+    await verifyInvitation(browser,origin,db,demo.users.find(person=>person.role==="admin").id,admin,mail);
     const context=await browser.newContext({viewport:{width:1500,height:1000},ignoreHTTPSErrors:true,storageState:await admin.storageState()});
     const page=await context.newPage();page.setDefaultTimeout(20000);
     await page.goto(origin);assert.match(await page.title(),/Gather/);
@@ -244,7 +311,21 @@ async function main() {
     assert.equal((await invokeScheduledHandler(false)).more,false);
     const finished=await rows();
     assert.equal(finished.length,reviewFixturePages.length);
-    assert.ok(finished.every(row=>row.recipient_id===editorId && row.email_status==="unavailable"));
+    assert.ok(finished.every(row=>row.recipient_id===editorId && row.email_status===(mail ? "sending" : "unavailable")));
+    if (mail) {
+      // Advance only the fixture poll time. The exact committed scheduler callback then fetches provider receipts.
+      await db.query("UPDATE managed_email_jobs SET next_at=now() WHERE status='queued'");
+      assert.equal((await invokeScheduledHandler(false)).more,false);
+      const reviewJobs=(await db.query("SELECT status,provider_message_id FROM managed_email_jobs WHERE kind='review-reminder'")).rows;
+      assert.equal(reviewJobs.length,reviewFixturePages.length);
+      assert.ok(reviewJobs.every(row=>row.status==="accepted" && row.provider_message_id));
+      const reviewSends=[...mail.jobs.values()].filter(job=>job.message.subject.startsWith("A page is due"));
+      assert.equal(reviewSends.length,reviewFixturePages.length);
+      assert.ok(reviewSends.every(job=>job.message.to==="editor@pages.test" && !job.message.text.includes("Private unavailable review")));
+      assert.ok([...mail.jobs.values()].some(job=>job.message.subject.startsWith("You were mentioned on") && job.message.to==="editor@pages.test"));
+      assert.equal(new Set(mail.calls.filter(call=>call.method==="POST").map(call=>call.key)).size,mail.calls.filter(call=>call.method==="POST").length);
+      console.info("PASS: managed mail SigV4 fixture, invitation/reset/mention and 19 authorized scheduled review receipts.");
+    }
     assert.equal(new Set(finished.map(row=>row.dedupe_key)).size,reviewFixturePages.length);
     assert.ok(finished.every(row=>row.page_id!==deniedId));
     assert.equal((await invokeScheduledHandler(false)).more,false);
@@ -274,7 +355,7 @@ async function main() {
   } finally {
     await browser?.close();for(const context of contexts)await context.dispose();
     if(started)await exec("docker",["rm","--force",name],{timeout:30000}).catch(()=>{});
-    if(proxy)await new Promise(resolve=>proxy.close(resolve));if(scheduler)await new Promise(resolve=>scheduler.close(resolve));if(identity)await new Promise(resolve=>identity.server.close(resolve));await db.end();await rm(directory,{recursive:true,force:true});
+    if(proxy)await new Promise(resolve=>proxy.close(resolve));if(scheduler)await new Promise(resolve=>scheduler.close(resolve));if(identity)await new Promise(resolve=>identity.server.close(resolve));if(mail)await new Promise(resolve=>mail.server.close(resolve));await db.end();await rm(directory,{recursive:true,force:true});
   }
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});

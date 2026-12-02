@@ -1,8 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createMailProviderFromEnvironment, createResendMailProvider, MailUnavailableError } from "../server/mail.ts";
+import { MailUnavailableError, type Mail } from "../server/mail.ts";
+import { createMailProviderFromEnvironment, createResendMailProvider } from "./fixtures/legacy-mail.ts";
 
-test("Resend configuration stays server-side and sends a stable, idempotent text payload", async () => {
+test("Resend configuration stays server-side and sends text and HTML with the existing idempotency key", async () => {
   const originalFetch = globalThis.fetch;
   let requestUrl = "";
   let request: RequestInit | undefined;
@@ -17,13 +18,69 @@ test("Resend configuration stays server-side and sends a stable, idempotent text
     const headers = new Headers(request?.headers);
     assert.equal(headers.get("Authorization"), "Bearer server-only-key");
     assert.equal(headers.get("Idempotency-Key"), "notification-123");
-    assert.deepEqual(JSON.parse(String(request?.body)), {
+    const { html, ...originalFields } = JSON.parse(String(request?.body));
+    assert.deepEqual(originalFields, {
       from: "Gather <pages@example.test>", to: ["person@example.test"], subject: "You were mentioned on Roadmap",
       text: "You were mentioned on “Roadmap” in Design. View it here: https://wiki.example.test/p/page",
     });
+    assert.match(html, /href="https:\/\/wiki\.example\.test\/p\/page"[^>]*>View page<\/a>/);
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+test("each email retains its full plain-text copy and its HTML links escape the exact target", async () => {
+  const company = 'Design <em>星 & "Café"</em>';
+  const pageTitle = '<strong>手順 & "Ops"</strong>';
+  const cases = [
+    { kind: "invitation", path: "/invite#token=fictional%2Bvalue", subject: `You’re invited to ${company}`, context: `You have been invited to ${company}.`, textAction: " Accept the invitation", label: "Accept invitation" },
+    { kind: "password-reset", path: "/reset-password#token=fictional%2Bvalue", subject: "Reset your Gather password", context: "Use this link to reset your password", textAction: "", label: "Reset password" },
+    { kind: "mention", path: "/p/page?company=fictional&from=notice", subject: `You were mentioned on ${pageTitle}`, context: `You were mentioned on “${pageTitle}” in ${company}.`, textAction: " View it here", label: "View page" },
+    { kind: "review-reminder", path: "/p/page?company=fictional&from=notice", subject: `A page is due for review: ${pageTitle}`, context: `The page “${pageTitle}” in ${company} is due for review.`, textAction: " Open it here", label: "Open page for review" },
+  ] as const;
+
+  for (const { kind, path, subject, context, textAction, label } of cases) {
+    const url = "https://wiki.example.test" + path;
+    const provider = createResendMailProvider("fixture-key", "Gather <pages@example.test>", async (_input, init) => {
+      const payload = JSON.parse(String(init?.body));
+      assert.deepEqual(payload.to, ["person@example.test"]);
+      assert.equal(payload.subject, subject);
+      assert.equal(payload.text, `${context}${textAction}: ${url}`);
+      assert.ok(payload.html.includes(`href="${url.replaceAll("&", "&amp;")}"`));
+      assert.ok(payload.html.includes(`>${label}</a>`));
+      assert.ok(payload.html.includes("Sent by Gather, your team wiki."));
+      assert.doesNotMatch(payload.html, /<em>|<strong>|<script/i);
+      if (kind !== "password-reset") assert.ok(payload.html.includes("&lt;em&gt;星 &amp; &quot;Café&quot;&lt;/em&gt;"));
+      if (kind === "mention" || kind === "review-reminder") assert.ok(payload.html.includes("&lt;strong&gt;手順 &amp; &quot;Ops&quot;&lt;/strong&gt;"));
+      return new Response(null, { status: 202 });
+    });
+    await provider.send({ to: "person@example.test", kind, company, pageTitle, url });
+  }
+});
+
+test("retries of pre-format notifications preserve the previous provider payload under the same key", async () => {
+  const previouslySubmitted = {
+    from: "Gather <pages@example.test>", to: ["person@example.test"], subject: "A page is due for review: Roadmap",
+    text: "The page “Roadmap” in Design is due for review. Open it here: https://wiki.example.test/p/page",
+  };
+  const attempt = { to: "person@example.test", kind: "review-reminder", company: "Design", pageTitle: "Roadmap",
+    url: "https://wiki.example.test/p/page", idempotencyKey: "previously-submitted" } satisfies Mail;
+  const provider = createResendMailProvider("fixture-key", previouslySubmitted.from, async (_input, init) => {
+    assert.equal(new Headers(init?.headers).get("Idempotency-Key"), attempt.idempotencyKey);
+    return new Response(null, { status: init?.body === JSON.stringify(previouslySubmitted) ? 202 : 409 });
+  });
+  await assert.rejects(provider.send(attempt), /HTTP 409/);
+  await provider.send({ ...attempt, legacyTextOnly: true });
+});
+
+test("the HTML sender rejects non-web actions before submitting a request", async () => {
+  let requests = 0;
+  const provider = createResendMailProvider("fixture-key", "Gather <pages@example.test>", async () => {
+    requests++;
+    return new Response(null, { status: 202 });
+  });
+  await assert.rejects(provider.send({ to: "person@example.test", kind: "invitation", url: "data:text/plain,unsafe" }), /could not be delivered/);
+  assert.equal(requests, 0);
 });
 
 test("missing or disabled Resend settings report unavailable instead of succeeding", async () => {

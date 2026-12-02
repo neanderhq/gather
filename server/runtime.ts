@@ -4,7 +4,9 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createApp } from "./app.ts";
 import { openConfiguredDatabase } from "./database.ts";
-import { createMailProviderFromEnvironment } from "./mail.ts";
+import { createMailProvider } from "./mail.ts";
+import { createManagedEmailApi } from "./managed-email-api.ts";
+import { createManagedMail, processManagedEmail } from "./managed-email.ts";
 import { sweepReviewDueReminders } from "./notifications.ts";
 import { requestLimit } from "./pages.ts";
 import { createIdentityPlatform } from "./identity-platform.ts";
@@ -63,7 +65,11 @@ export async function createRuntime() {
     if (runtimeGlobal.wikiDatabase === databasePromise) delete runtimeGlobal.wikiDatabase;
     throw error;
   }
-  const mailProvider = createMailProviderFromEnvironment(process.env.NODE_ENV ?? "development");
+  const endpoint = process.env.NEANDER_EMAIL_API_URL;
+  const region = process.env.AWS_REGION;
+  const mailProvider = endpoint && region
+    ? createManagedMail(createManagedEmailApi(endpoint, region), secret)
+    : createMailProvider(process.env.NODE_ENV ?? "development");
   const app = createApp({ db: store.db, origin, secret, mailProvider, identityPlatform });
   const callbackToken = production ? reviewCallbackToken(secret, origin) : null;
   if (callbackToken) {
@@ -76,7 +82,10 @@ export async function createRuntime() {
   }
   const stopReminderWorker = callbackToken
     ? startInitialReviewBatch()
-    : startReviewReminderWorker(() => sweepReviewDueReminders(store.db, mailProvider, origin), 60_000);
+    : startReviewReminderWorker(async () => {
+      await sweepReviewDueReminders(store.db, mailProvider, origin);
+      if (mailProvider.managed) await processManagedEmail(store.db, mailProvider.managed);
+    }, 60_000);
   function startInitialReviewBatch() {
     const initial = processReviewBatch(store.db, mailProvider, origin)
       .then(() => undefined)

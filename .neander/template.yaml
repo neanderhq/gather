@@ -6,7 +6,7 @@ description: |
 
   Gather is a Notion-inspired team wiki with rich-text documents, nested pages, team spaces and role-based access. Write with headings, lists, tables, code and private attachments; organize information with tags, search and internal links.
 
-  Discuss documents with page and inline comments, resolved mentions and in-app notifications. Review revision history, restore earlier content, export Markdown and publish explicit read-only snapshots. The template includes fictional teammates and useful starter documents, PostgreSQL migrations and generated demo credentials. Configure your own email provider and sender for invitations and recovery email; no delivery key, live workspace or provider account is included.
+  Discuss documents with page and inline comments, resolved mentions and in-app notifications. Review revision history, restore earlier content, export Markdown and publish explicit read-only snapshots. The template includes fictional teammates and useful starter documents, PostgreSQL migrations and generated demo credentials. Configured Neander managed email supplies invitations, recovery, mentions and review reminders.
 category: Knowledge & Wikis
 best_for: Teams organizing handbooks, project knowledge and shared documentation
 features:

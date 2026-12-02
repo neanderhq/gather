@@ -1,3 +1,4 @@
+import { managedEmailLabels, type ManagedEmailStatus } from "./email-status";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from "react";
 import { Archive, Bell, BookOpen, Check, Clock, ClipboardCheck, FileText, FolderUp, Home, LoaderCircle, LogOut, Menu, Plus, RotateCcw, Search, Settings, Star, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -364,7 +365,7 @@ function InboxView({ api, feed, onOpen }: { api: ReturnType<typeof collabApi>; f
     setEmailError("");
     await feed.mutate(async () => {
       const result = await api.retryNotificationEmail(item.id);
-      if (!result.ok) setEmailError(result.emailError ?? "Email delivery failed. Please retry.");
+      if (!result.ok && result.emailError) setEmailError(result.emailError);
     });
   }
   const labels: Record<Notification["kind"], string> = { mention: "mentioned you", comment: "commented on a page", access: "changed page access", review_due: "page review is due" };
@@ -372,7 +373,7 @@ function InboxView({ api, feed, onOpen }: { api: ReturnType<typeof collabApi>; f
     <div className="wiki-section-heading"><div><span className="wiki-page-icon"><Bell size={25}/></span><h1>Notifications</h1><p>Mentions, comments, access changes and pages that need review.</p></div><Button variant="outline" disabled={busy || loading} onClick={() => void feed.refresh()}>{loading ? "Refreshing…" : "Refresh"}</Button>{notifications?.some(item => !item.readAt) && <Button variant="outline" disabled={busy || loading} onClick={() => void markAll()}>Mark all read</Button>}</div>
     {(error || emailError) && <div className="wiki-notice" role="alert">{error || emailError}{error && <Button variant="outline" size="sm" disabled={busy || loading} onClick={() => void feed.refresh()}>Retry notifications</Button>}</div>}
     {!notifications ? !error && <div className="wiki-loading" role="status"><LoaderCircle size={20} className="wiki-spinner"/>Loading notifications…</div>
-      : notifications.length ? <ul className="pw-inbox-list">{notifications.map(item => <li key={item.id} className={!item.readAt ? "pw-inbox-unread" : ""}><div><strong>{item.actorName ?? "Workspace"}</strong> {labels[item.kind]}{item.pageTitle && <>: <b>{item.pageTitle}</b></>}<small>{when(item.createdAt)}</small>{["mention", "review_due"].includes(item.kind) && <small>{item.emailStatus === "sent" ? "Email sent." : item.emailStatus === "failed" || item.emailStatus === "unavailable" ? item.emailError ?? "Email delivery failed." : item.emailStatus === "sending" || item.emailStatus === "pending" ? "Email is being delivered…" : ""}</small>}</div>{item.pageId && <Button variant="outline" size="sm" disabled={busy} onClick={() => void markRead(item, true)}>Open page</Button>}{(item.emailStatus === "failed" || item.emailStatus === "unavailable") && <Button variant="outline" size="sm" disabled={busy} onClick={() => void retryEmail(item)}>Retry email</Button>}{!item.readAt && <Button variant="ghost" size="sm" disabled={busy} onClick={() => void markRead(item, false)}>Mark read</Button>}</li>)}</ul>
+      : notifications.length ? <ul className="pw-inbox-list">{notifications.map(item => <li key={item.id} className={!item.readAt ? "pw-inbox-unread" : ""}><div><strong>{item.actorName ?? "Workspace"}</strong> {labels[item.kind]}{item.pageTitle && <>: <b>{item.pageTitle}</b></>}<small>{when(item.createdAt)}</small>{["mention", "review_due"].includes(item.kind) && <small>{item.emailError ?? (item.emailStatus in managedEmailLabels ? managedEmailLabels[item.emailStatus as ManagedEmailStatus] : item.emailStatus === "sent" ? "Email sent." : item.emailStatus === "sending" ? "Email is being delivered…" : "")}</small>}</div>{item.pageId && <Button variant="outline" size="sm" disabled={busy} onClick={() => void markRead(item, true)}>Open page</Button>}{(item.emailStatus === "failed" || item.emailStatus === "unavailable") && <Button variant="outline" size="sm" disabled={busy} onClick={() => void retryEmail(item)}>Retry email</Button>}{!item.readAt && <Button variant="ghost" size="sm" disabled={busy} onClick={() => void markRead(item, false)}>Mark read</Button>}</li>)}</ul>
       : <div className="wiki-empty"><span className="wiki-empty-icon"><Bell size={28}/></span><h2>You’re all caught up.</h2><p>New mentions and page updates will appear here.</p></div>}
   </>;
 }

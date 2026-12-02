@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { eq } from "drizzle-orm";
 import { createApp } from "../server/app.ts";
 import { openDatabase } from "../server/database.ts";
-import { createResendMailProvider } from "../server/mail.ts";
+import { createResendMailProvider } from "./fixtures/legacy-mail.ts";
 import { authorizedReviewCallback, reviewCallbackToken } from "../server/managed-review.ts";
 import { deliverNotificationEmail } from "../server/notifications.ts";
 import { insertReviewReminder } from "../server/review.ts";

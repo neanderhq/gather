@@ -49,8 +49,7 @@ shipped application image.
 
 The production smoke also verifies native Scheduler command signing, reconciling
 the scoped schedule, an authenticated Lambda callback and resumed PostgreSQL
-work after a bounded invocation and container restart. It uses a disposable AWS
-protocol endpoint and a local TLS certificate. Separate hosted acceptance is
+work after a bounded invocation and container restart. It signs mail requests, captures both formats and observes provider acceptance for the scheduled reminders. It uses disposable AWS protocol endpoints and a local TLS certificate. Set `WIKI_VERIFY_WITHOUT_MANAGED_EMAIL=1` to exercise a missing binding. Separate hosted acceptance is
 required to check the actual Neander binding, IAM and callback reachability.
 
 Reports, runtime data and raw browser captures belong outside committed source
