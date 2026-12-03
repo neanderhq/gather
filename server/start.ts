@@ -4,11 +4,26 @@ import { resolve, extname, sep } from "node:path";
 import { createRuntime } from "./runtime.ts";
 import { isRuntimeRequestPath } from "./request-routing.ts";
 
-const runtime = await createRuntime();
+let runtimeReady = false;
+const initializing = createRuntime().then((runtime) => {
+  runtimeReady = true;
+  return runtime;
+});
 const root = resolve("dist");
 const types: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".woff2": "font/woff2", ".svg": "image/svg+xml", ".png": "image/png" };
 const server = createServer(async (request, response) => {
   const pathname = new URL(request.url || "/", "http://localhost").pathname;
+  if (pathname === "/ready" && request.method === "GET") {
+    response.writeHead(runtimeReady ? 200 : 503, { "Cache-Control": "no-store" });
+    response.end();
+    return;
+  }
+  if (!runtimeReady) {
+    response.writeHead(503);
+    response.end();
+    return;
+  }
+  const runtime = await initializing;
   if (pathname === "/api/health" && (request.method === "GET" || request.method === "HEAD")) {
     try { await runtime.healthy(); response.writeHead(200, { "Content-Type": "application/json" }); response.end(request.method === "HEAD" ? undefined : '{"ok":true}'); }
     catch { response.writeHead(503, { "Content-Type": "application/json" }); response.end(request.method === "HEAD" ? undefined : '{"ok":false}'); }
@@ -29,6 +44,7 @@ const server = createServer(async (request, response) => {
   } catch { response.writeHead(503); response.end("Build the frontend with pnpm run build first."); }
 });
 server.listen(Number(process.env.PORT || 5173), process.env.HOST || "127.0.0.1", () => console.info(`Gather listening on ${process.env.APP_URL || "http://127.0.0.1:5173"}`));
+const runtime = await initializing;
 let shutdownPromise: Promise<void> | undefined;
 const shutdown = () => {
   if (shutdownPromise) return;
