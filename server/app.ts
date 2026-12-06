@@ -1,10 +1,13 @@
 import { randomBytes, randomUUID, createHash } from "node:crypto";
-import { and, desc, eq, inArray, or } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNull, or } from "drizzle-orm";
 import { APIError } from "better-auth";
 import { createAuth } from "./auth.ts";
+import { createManagedIdentity } from "./managed-identity.ts";
+import type { IdentityPlatform } from "./identity-platform.ts";
 import { createMailProvider, MailDeliveryError, type MailProvider } from "./mail.ts";
 import type { Database, Transaction } from "./database.ts";
-import { companies, memberships, user, session, verification, invitations, groups, groupMembers, spaces, pages, auditEvents, publicPageSnapshots } from "./schema.ts";
+import { companies, memberships, user, session, verification, invitations, groups, groupMembers, spaces, pages, auditEvents, publicPageSnapshots, managedEmailJobs } from "./schema.ts";
+import { managedEmailLabel, outstandingReset, passwordResetEmailKey, processManagedEmail, stageManagedEmail } from "./managed-email.ts";
 import { HttpError, fail, json, field, bodyOf } from "./http.ts";
 import { createPageRoutes, isRawUpload, publicPageDocument } from "./pages.ts";
 import { decryptInvitationToken, encryptInvitationToken, isWorkspaceRole } from "./invitations.ts";
@@ -85,7 +88,7 @@ async function activeMembership(db: Database | Transaction, companyId: string, u
   return membership;
 }
 
-export function createApp(options: { db: Database; origin: string; secret: string; environment?: string; mailProvider?: MailProvider; uploadDir?: string; attachmentStorage?: "database" | "filesystem" }) {
+export function createApp(options: { db: Database; origin: string; secret: string; environment?: string; mailProvider?: MailProvider; uploadDir?: string; attachmentStorage?: "database" | "filesystem"; identityPlatform?: IdentityPlatform }) {
   const environment = options.environment ?? process.env.NODE_ENV ?? "development";
   const origin = new URL(options.origin).origin;
   if (environment === "production" && (!origin.startsWith("https://") || options.secret.length < 32)) throw new Error("Production requires HTTPS APP_URL and a strong BETTER_AUTH_SECRET (32+ characters).");
@@ -93,6 +96,7 @@ export function createApp(options: { db: Database; origin: string; secret: strin
   const authOptions = { origin, secret: options.secret, mail, production: environment === "production" };
   const db = options.db;
   const auth = createAuth(db, authOptions);
+  const managedIdentity = options.identityPlatform && createManagedIdentity(db, options.identityPlatform, options.secret);
   const limits = new Map<string, { count: number; until: number }>();
   let pending: Promise<unknown> = Promise.resolve();
   const pageRoutes = createPageRoutes(db, options.uploadDir ?? process.env.UPLOAD_DIR ?? ".data/uploads", mail, origin, options.attachmentStorage === "database" || (options.attachmentStorage !== "filesystem" && environment === "production"));
@@ -119,7 +123,17 @@ export function createApp(options: { db: Database; origin: string; secret: strin
     if (!value) return fail(401, "Please sign in to continue.");
     const [active] = await db.select().from(memberships).where(and(eq(memberships.userId, value.user.id), eq(memberships.status, "active"))).limit(1);
     if (!active) return fail(403, "Your workspace access has been deactivated. Contact an administrator.");
+    if (managedIdentity) await managedIdentity.authorizeSession(value.user, true);
     return value.user;
+  }
+
+  async function issueManagedSession(userId: string, epoch: string, request: Request) {
+    if (!managedIdentity) return fail(401, "Invalid email or password.");
+    return db.transaction(async tx => {
+      await tx.select({ id: user.id }).from(user).where(eq(user.id, userId)).for("update");
+      await managedIdentity.checkSessionIssue(tx, userId, epoch);
+      return createAuth(tx, authOptions, userId).api.issueWikiSession({ headers: request.headers, asResponse: true });
+    });
   }
 
   async function route(request: Request, clientIp: string): Promise<Response> {
@@ -140,8 +154,61 @@ export function createApp(options: { db: Database; origin: string; secret: strin
     if (path.startsWith("/api/auth/")) {
       const allowed = ["/api/auth/sign-in/email", "/api/auth/sign-out", "/api/auth/request-password-reset", "/api/auth/reset-password"];
       if (method !== "POST" || !allowed.includes(path)) fail(404, "Not found.");
-      if (path === "/api/auth/request-password-reset" && mail.kind === "unavailable") fail(503, "Email delivery is unavailable. Configure EMAIL_PROVIDER=resend, RESEND_API_KEY, and EMAIL_FROM.");
+      if (managedIdentity && path === "/api/auth/sign-in/email") {
+        const body = await bodyOf(request);
+        if (typeof body.password !== "string" || body.password.length > 128) return fail(401, "Invalid email or password.");
+        const [actor] = await db.select().from(user).where(eq(user.email, emailField(body)));
+        if (!actor) return fail(401, "Invalid email or password.");
+        const epoch = await managedIdentity.signIn(actor, body.password);
+        return issueManagedSession(actor.id, epoch, request);
+      }
+      if (managedIdentity && path === "/api/auth/reset-password") {
+        const body = await bodyOf(request);
+        if (typeof body.token !== "string" || body.token.length > 128) return fail(400, "Invalid or expired reset token.");
+        if (typeof body.newPassword !== "string" || body.newPassword.length < 12 || body.newPassword.length > 128) return fail(400, "Password must be 12–128 characters.");
+        await managedIdentity.reset(body.token, body.newPassword);
+        return json({ status: true });
+      }
+      if (path === "/api/auth/request-password-reset" && mail.kind === "unavailable") fail(503, "Email delivery is unavailable.");
       if (path === "/api/auth/request-password-reset" && environment === "production" && mail.kind !== "delivery") fail(503, "Email delivery is unavailable in production.");
+      if (mail.managed && path === "/api/auth/request-password-reset") {
+        const managed = mail.managed;
+        const email = emailField(await bodyOf(request.clone()));
+        const [actor] = await db.select().from(user).where(eq(user.email, email));
+        if (actor && managedIdentity) await managedIdentity.prepareRecovery(actor);
+        let job: string | undefined;
+        const response = await db.transaction(async tx => {
+          if (actor) {
+            await tx.select({ id: user.id }).from(user).where(eq(user.id, actor.id)).for("update");
+            job = await outstandingReset(tx, actor.id, new Date());
+          }
+          if (job) return json({ status: true, message: "If an account exists, a reset link will be sent." });
+          const deferred: MailProvider = {
+            kind: "delivery",
+            async send(message) {
+              if (!actor) return;
+              const token = new URLSearchParams(new URL(message.url).hash.slice(1)).get("token");
+              if (!token) throw new Error("Password reset did not provide a token.");
+              const [row] = await tx.select({ expiry: verification.expiresAt }).from(verification).where(and(
+                eq(verification.identifier, "reset-password:" + token), eq(verification.value, actor.id),
+              ));
+              if (!row) throw new Error("Password reset did not save its token.");
+              job = passwordResetEmailKey(token);
+              await stageManagedEmail(tx, managed.secret, job, actor.id, message, row.expiry);
+            },
+          };
+          const result = await createAuth(tx, { ...authOptions, mail: deferred }).handler(request);
+          if (!result.ok) fail(result.status >= 500 ? 502 : result.status, "Could not request a password reset.");
+          return json({ status: true, message: "If an account exists, a reset link will be sent." });
+        });
+        if (job) await processManagedEmail(db, managed, new Date(), job).catch(() => {});
+        return response;
+      }
+      if (managedIdentity && path === "/api/auth/request-password-reset") {
+        const body = await bodyOf(request.clone());
+        const [actor] = await db.select().from(user).where(eq(user.email, emailField(body)));
+        if (actor) await managedIdentity.prepareRecovery(actor);
+      }
       const response = await db.transaction(async tx => {
         if (path === "/api/auth/sign-in/email" || path === "/api/auth/reset-password") {
           const body = await bodyOf(request.clone());
@@ -205,15 +272,24 @@ export function createApp(options: { db: Database; origin: string; secret: strin
       if (typeof password !== "string" || password.length < 12 || password.length > 128) fail(400, "Password must be 12–128 characters.");
       const inviteToken = body.inviteToken === undefined ? undefined : field(body, "inviteToken", 64, 64);
       const companyName = inviteToken ? undefined : field(body, "companyName", 2, 80);
-      await db.transaction(async tx => {
+      async function registrationInvitation(tx: Transaction) {
         const invite = inviteToken ? await validInvitation(tx, inviteToken) : undefined;
         if (invite && invite.email !== email) fail(403, "Use the exact email address this invitation was sent to.");
+        return invite;
+      }
+      async function registerWorkspace(tx: Transaction, managedUserId?: string) {
+        const invite = await registrationInvitation(tx);
         if (invite) await lockCompany(tx, invite.companyId);
         const [existingUser] = await tx.select({ id: user.id }).from(user).where(eq(user.email, email));
         if (existingUser) fail(409, "An account with this email already exists. Sign in instead.");
-        const txAuth = createAuth(tx, authOptions);
-        const result = await txAuth.api.signUpEmail({ body: { email, name, password: password as string } });
-        const userId = result.user.id;
+        let userId: string;
+        if (managedUserId) {
+          userId = managedUserId;
+          await tx.insert(user).values({ id: userId, email, name });
+        } else {
+          const result = await createAuth(tx, authOptions).api.signUpEmail({ body: { email, name, password: password as string } });
+          userId = result.user.id;
+        }
         const companyId = invite?.companyId ?? randomUUID();
         if (!invite) await tx.insert(companies).values({ companyId, name: companyName! });
         const role = invite?.role ?? "admin";
@@ -224,11 +300,19 @@ export function createApp(options: { db: Database; origin: string; secret: strin
         }
         await audit(tx, companyId, userId, invite ? "invitation.accepted" : "company.created", userId);
         await audit(tx, companyId, userId, "membership.created", `${userId}:${role}`);
-      });
-      const response = await db.transaction(async tx => {
-        await tx.select({ id: user.id }).from(user).where(eq(user.email, email)).for("update");
-        return createAuth(tx, authOptions).api.signInEmail({ body: { email, password: password as string }, headers: request.headers, asResponse: true });
-      });
+      }
+      let response: Response;
+      if (managedIdentity) {
+        const enrolled = await managedIdentity.register({ email, name, password: password as string, inviteToken, companyName },
+          async tx => { await registrationInvitation(tx); }, registerWorkspace);
+        response = await issueManagedSession(enrolled.userId, enrolled.epoch, request);
+      } else {
+        await db.transaction(tx => registerWorkspace(tx));
+        response = await db.transaction(async tx => {
+          await tx.select({ id: user.id }).from(user).where(eq(user.email, email)).for("update");
+          return createAuth(tx, authOptions).api.signInEmail({ body: { email, password: password as string }, headers: request.headers, asResponse: true });
+        });
+      }
       return new Response(JSON.stringify({ ok: response.ok }), { status: response.status, headers: response.headers });
     }
     if (path === "/api/me" && method === "GET") {
@@ -292,11 +376,17 @@ export function createApp(options: { db: Database; origin: string; secret: strin
       const groupList = await db.select().from(groups).where(eq(groups.companyId, companyId));
       const groupMemberList = await db.select().from(groupMembers).where(eq(groupMembers.companyId, companyId));
       const spaceList = await db.select().from(spaces).where(eq(spaces.companyId, companyId));
-      const invitationList = membership.role === "admin" ? await db.select({ id: invitations.id, email: invitations.email, expiresAt: invitations.expiresAt, usedAt: invitations.usedAt, role: invitations.role }).from(invitations).where(eq(invitations.companyId, companyId)) : [];
+      const invitationRows = membership.role === "admin" ? await db.select({
+        id: invitations.id, email: invitations.email, expiresAt: invitations.expiresAt, usedAt: invitations.usedAt, role: invitations.role,
+        status: managedEmailJobs.status,
+      }).from(invitations).leftJoin(managedEmailJobs, and(eq(managedEmailJobs.subjectRef, invitations.id), eq(managedEmailJobs.kind, "invitation")))
+        .where(eq(invitations.companyId, companyId)) : [];
+      const invitationList = invitationRows.map(({ status, ...row }) => ({ ...row, emailStatus: status ? managedEmailLabel(status) : undefined }));
       return json({ company, membership, members, groups: groupList, groupMembers: groupMemberList, spaces: spaceList, invitations: invitationList });
     }
     if (!["POST", "PATCH", "DELETE"].includes(method)) return fail(404, "Not found.");
     const body = await bodyOf(request);
+    let emailJob: string | undefined;
     const result = await db.transaction(async tx => {
       const company = await lockCompany(tx, companyId);
       await activeMembership(tx, companyId, current.id, true);
@@ -319,12 +409,29 @@ export function createApp(options: { db: Database; origin: string; secret: strin
         const role = body.role === undefined ? "editor" : isWorkspaceRole(body.role) ? body.role : fail(400, "Choose Admin, Editor or Viewer.");
         const [existing] = await tx.select().from(memberships).innerJoin(user, eq(memberships.userId, user.id)).where(and(eq(memberships.companyId, companyId), eq(user.email, email)));
         if (existing) fail(409, "This person already has a membership, including any deactivated membership.");
+        if (mail.managed) {
+          const [previous] = await tx.select({ key: managedEmailJobs.key }).from(invitations)
+            .innerJoin(managedEmailJobs, and(eq(managedEmailJobs.subjectRef, invitations.id), eq(managedEmailJobs.kind, "invitation")))
+            .where(and(eq(invitations.companyId, companyId), eq(invitations.invitedBy, current.id), eq(invitations.email, email),
+              eq(invitations.role, role), isNull(invitations.usedAt), gt(invitations.expiresAt, new Date()),
+              inArray(managedEmailJobs.status, ["pending", "submitting", "queued", "accepted", "uncertain"])))
+            .limit(1);
+          if (previous) {
+            emailJob = previous.key;
+            return { ok: true, emailRequested: true };
+          }
+        }
         const token = randomBytes(32).toString("hex");
         const id = randomUUID();
-        await tx.insert(invitations).values({ id, companyId, email, tokenHash: hash(token), role, invitedBy: current.id, expiresAt: new Date(Date.now() + 48 * 60 * 60 * 1000) });
-        await mail.send({ to: email, kind: "invitation", company: company.name, url: `${origin}/invite#token=${token}` });
+        const expiresAt = new Date(Date.now() + 48 * 60 * 60 * 1000);
+        await tx.insert(invitations).values({ id, companyId, email, tokenHash: hash(token), role, invitedBy: current.id, expiresAt });
+        const message = { to: email, kind: "invitation", company: company.name, url: `${origin}/invite#token=${token}` } as const;
+        if (mail.managed) {
+          emailJob = "wiki-invite-" + id;
+          await stageManagedEmail(tx, mail.managed.secret, emailJob, id, message, expiresAt);
+        } else await mail.send(message);
         await audit(tx, companyId, current.id, "invitation.created", id);
-        return { ok: true };
+        return { ok: true, ...(mail.managed ? { emailRequested: true } : {}) };
       }
       const memberMatch = resource.match(/^members\/([^/]+)$/);
       if (memberMatch && method === "PATCH") {
@@ -373,6 +480,7 @@ export function createApp(options: { db: Database; origin: string; secret: strin
       }
       return fail(404, "Not found.");
     });
+    if (emailJob && mail.managed) await processManagedEmail(db, mail.managed, new Date(), emailJob).catch(() => {});
     return json(result);
   }
 

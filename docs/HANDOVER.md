@@ -1,4 +1,4 @@
-# Pages architecture
+# Gather architecture
 
 - `src/`: React workspace, rich editor and real API-backed UI.
 - `server/`: Node API, Better Auth, Drizzle, authorization, uploads and delivery.

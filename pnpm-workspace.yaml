@@ -1,3 +1,5 @@
-# Vite's prebuilt platform packages do not need package lifecycle execution.
+# Published dependencies use their shipped build outputs. Do not run their install scripts.
 allowBuilds:
+  '@firebase/util': false
   esbuild: false
+  protobufjs: false

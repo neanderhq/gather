@@ -57,6 +57,34 @@
       "when": 1795478407000,
       "tag": "0007_durable_uploads",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1795478408000,
+      "tag": "0008_notification_email_format",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1795478409000,
+      "tag": "0009_review_schedule",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1795478410000,
+      "tag": "0010_managed_identity",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1795478411000,
+      "tag": "0011_managed_email",
+      "breakpoints": true
     }
   ]
 }

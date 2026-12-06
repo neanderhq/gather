@@ -36,7 +36,7 @@ An effective Commenter/Viewer on one restricted page may be an editor at a diffe
 - Any effective viewer can read comments, revisions and page activity, download that page's private attachments and export its Markdown. Page activity is separate from the stored workspace audit log, which only workspace Admins can browse.
 - An accessible page's owner may change the review interval and mark reviewed even without effective editor, unless their workspace role is Viewer. Effective editors can also do this. Reassigning ownership requires effective editor; the new owner must be an active member able to view the page. Ownership grants no otherwise missing access.
 - Comment mention suggestions exclude the signed-in user and are restricted to active same-workspace members who can access the page; the endpoint returns at most eight matches. Mention notifications also recheck page access.
-- Review-due reminders are scheduled on server startup and every minute, deduplicated once per due period, and sent to the page owner. The scheduler is stopped and awaited during shutdown; email failures remain visible and can be retried.
+- The app checks for due reviews on startup and schedules follow-up checks once per minute and deduplicated once per due period. The callback checks page owner access before delivery. The managed schedule remains active across web-instance restarts and resumes pending work. Email failures remain visible and can be retried.
 - Markdown import chooses the title from the exported title marker, then the first H1, then the filename. The H1 remains in the imported page body.
 - Publishing requires owner **or** Admin **and** effective editor. An active owner/Admin can inspect/revoke an existing publication even after archival. Public snapshots do not track later edits; revoke them explicitly. Private attachment bytes remain private.
 - Duplication needs source visibility and editor at the copy's destination (beside the original). Only the visible, active subtree is copied; hidden subtrees are skipped. The copier owns the new pages; explicit restrictions are copied with the copier added as editor. This is not a complete backup.
@@ -50,7 +50,7 @@ An effective Commenter/Viewer on one restricted page may be an editor at a diffe
 5. The move preview compares audiences and roles. Changed access requires explicit acknowledgement with a current impact token; stale confirmation is rejected. Explicit overrides remain in place. Inheriting pages follow the new ancestry. Cross-space moves update the entire subtree's space.
 6. Archiving preserves IDs, content, history and restrictions. Restore authorization uses editor access at the **archived root**, not normal active-page access or a child's independent grant. Restore returns that archived tree; if the former parent is missing/archived, its root returns at the space's top level. Previously separately archived descendants retain their own archive roots.
 
-Pages public snapshots are an application capability under these matrix rules. Neander Publish deploys the entire app, and template publication registers reusable images/source metadata; neither operation copies a live workspace's data.
+Gather public snapshots are an application capability under these matrix rules. Neander Publish deploys the entire app, and template publication registers reusable images/source metadata; neither operation copies a live workspace's data.
 
 ## Source map
 

@@ -1,4 +1,4 @@
-# Pages walkthrough
+# Gather walkthrough
 
 1. Start the app using the README and sign in to a fictional seeded workspace,
    or create your own independent workspace with **Create a workspace**.
@@ -14,7 +14,7 @@
    later edits do not silently update an existing public snapshot; revoke it
    when it should no longer be public. Save as PDF uses browser printing.
 7. Archive and restore an authorized page tree, or mark a page reviewed and
-   inspect its review interval. Email notifications require your own provider.
+   inspect its review interval. A published Gather workspace uses Neander’s managed email.
 
 Use only fictional records while exploring the template. See the
 [role matrix](ROLE_MATRIX.md) for precise permission behavior and the

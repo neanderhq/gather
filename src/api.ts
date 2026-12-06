@@ -1,6 +1,12 @@
+import type { ManagedEmailStatus } from "./email-status";
 export class ApiError extends Error {
   status: number;
   constructor(message: string, status: number) { super(message); this.status = status; }
+}
+// Identifiers occupy one path segment, never a route, query or fragment.
+export function apiPathSegment(value: string): string {
+  if (value === "." || value === "..") throw new ApiError("Invalid resource identifier.", 400);
+  return encodeURIComponent(value);
 }
 export async function api<Type>(path: string, method = "GET", body?: unknown): Promise<Type> {
   let response: Response;
@@ -22,5 +28,5 @@ export type Workspace = {
   groups: { id: string; name: string }[];
   groupMembers: { groupId: string; userId: string }[];
   spaces: { id: string; name: string; createdBy: string; createdAt: string }[];
-  invitations: { id: string; email: string; expiresAt: string; usedAt: string | null; role: WorkspaceRole }[];
+  invitations: { id: string; email: string; expiresAt: string; usedAt: string | null; role: WorkspaceRole; emailStatus?: ManagedEmailStatus }[];
 };

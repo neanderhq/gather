@@ -16,7 +16,7 @@
 .wiki-auth-form { width:100%; max-width:360px; }.wiki-auth-form h1 { font-size:28px; line-height:1.25; margin:20px 0 9px; letter-spacing:-.9px; }.wiki-auth-description { color:var(--muted-foreground); font-size:13px; line-height:1.7; margin:0 0 28px; overflow-wrap:anywhere; }
 .wiki-auth-icon { display:grid; place-items:center; width:46px; height:46px; border:1px solid var(--border); border-radius:11px; box-shadow:0 2px 3px #00000004; }
 .wiki-form { display:flex; flex-direction:column; gap:19px; }.wiki-form-field { display:flex; flex-direction:column; gap:8px; }.wiki-form-field label { font-size:12px; font-weight:550; }.wiki-form-field input { min-height:40px; font-size:13px; border-color:var(--border); }.wiki-form-field input:read-only { background:var(--muted); }.wiki-form-field small { color:var(--muted-foreground); font-size:11px; }
-.wiki-full { width:100%; }.wiki-text-link { color:var(--primary); font-size:12px; font-weight:500; background:none; padding:0; border:0; }.wiki-text-link:hover { text-decoration:underline; }.wiki-text-link:focus-visible { outline:2px solid var(--ring); outline-offset:4px; border-radius:2px; }.wiki-forgot { align-self:flex-end; margin-top:-6px; }.wiki-auth-switch { text-align:center; margin-top:25px; color:var(--muted-foreground); font-size:12px; }.wiki-small-note { display:flex; align-items:flex-start; gap:6px; margin:18px 0; color:var(--muted-foreground); font-size:11px; line-height:1.65; }.wiki-small-note svg { flex-shrink:0; margin-top:2px; }.wiki-auth-footnote { color:var(--muted-foreground); position:absolute; bottom:23px; font-size:10px; }.wiki-mobile-brand { display:none; }.wiki-back { display:flex; align-items:center; gap:6px; margin-top:24px; }
+.wiki-full { width:100%; }.wiki-text-link { color:var(--primary); font-size:12px; font-weight:500; background:none; padding:0; border:0; }.wiki-text-link:hover { text-decoration:underline; }.wiki-text-link:focus-visible { outline:2px solid var(--ring); outline-offset:4px; border-radius:2px; }.wiki-forgot { align-self:flex-end; margin-top:-6px; }.wiki-auth-switch { text-align:center; margin-top:25px; color:var(--muted-foreground); font-size:12px; }.wiki-invite-switch { display:grid; gap:8px; }.wiki-small-note { display:flex; align-items:flex-start; gap:6px; margin:18px 0; color:var(--muted-foreground); font-size:11px; line-height:1.65; }.wiki-small-note svg { flex-shrink:0; margin-top:2px; }.wiki-auth-footnote { color:var(--muted-foreground); position:absolute; bottom:23px; font-size:10px; }.wiki-mobile-brand { display:none; }.wiki-back { display:flex; align-items:center; gap:6px; margin-top:24px; }
 .wiki-notice { border:1px solid color-mix(in srgb,var(--destructive) 30%, transparent); border-radius:7px; padding:11px 13px; background:color-mix(in srgb,var(--destructive) 4%,var(--background)); color:var(--destructive); font-size:12px; line-height:1.65; overflow-wrap:anywhere; }.wiki-notice-success { color:var(--success); border-color:color-mix(in srgb,var(--success) 25%,transparent); background:color-mix(in srgb,var(--success) 4%,var(--background)); }.wiki-spinner { animation:wiki-spin 1s linear infinite; }@keyframes wiki-spin { to { transform:rotate(360deg); } }
 .wiki-boot { min-height:100dvh; display:flex; align-items:center; justify-content:center; flex-direction:column; gap:26px; color:var(--muted-foreground); }.wiki-boot .wiki-brand { color:var(--foreground); }.wiki-boot p { font-size:12px; }
 .wiki-root.notion-pack { --notion-primary:var(--primary); --notion-primary-hover:var(--primary-hover); --notion-primary-foreground:var(--primary-foreground); --notion-accent:var(--primary); --notion-muted:var(--muted-foreground); display:flex; height:auto; min-height:100dvh; width:100%; overflow:visible; font-family:var(--font-body); font-size:13px; background:var(--background); color:var(--foreground); }
@@ -52,3 +52,14 @@
 }
 @media (max-width:360px) { .wiki-root.notion-pack .wiki-sidebar.notion-sidebar { padding-left:12px; padding-right:12px; } }
 @media print { .wiki-root { min-height:0 !important; height:auto !important; overflow:visible !important; background:#fff !important; color:#18181b !important; } }
+
+@media (max-width: 760px) {
+  .wiki-sidebar.notion-sidebar nav[aria-label="Workspace settings"] {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .wiki-sidebar.notion-sidebar nav[aria-label="Workspace settings"] .wiki-nav-item.notion-button {
+    min-height: 36px;
+    justify-content: flex-start;
+  }
+}

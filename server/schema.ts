@@ -154,6 +154,7 @@ export const notifications = pgTable("notifications", {
   kind: text("kind", { enum: ["mention", "comment", "access", "review_due"] }).notNull(), pageId: uuid("page_id"), actorId: text("actor_id"), threadId: uuid("thread_id"),
   dedupeKey: text("dedupe_key"), emailStatus: text("email_status", { enum: ["not_applicable", "pending", "sending", "sent", "failed", "unavailable"] }).notNull().default("not_applicable"),
   emailError: text("email_error"), emailAttempts: integer("email_attempts").notNull().default(0), emailAttemptedAt: time("email_attempted_at"),
+  emailLegacyText: boolean("email_legacy_text"),
   createdAt: time("created_at").notNull().defaultNow(), readAt: time("read_at"),
 }, table => [foreignKey({ columns: [table.companyId, table.recipientId], foreignColumns: [memberships.companyId, memberships.userId] }),
   foreignKey({ columns: [table.companyId, table.pageId], foreignColumns: [pages.companyId, pages.id] }).onDelete("cascade"),
@@ -180,4 +181,35 @@ export const pageLinks = pgTable("page_links", {
 export const attachmentContents = pgTable("attachment_contents", {
   attachmentId: uuid("attachment_id").primaryKey().references(() => attachments.id, { onDelete: "cascade" }),
   bodyBase64: text("body_base64").notNull(),
+});
+
+// One cursor per application database lets managed invocations resume review discovery.
+export const reviewSweepCursor = pgTable("review_sweep_cursor", {
+  id: integer("id").primaryKey(),
+  lastPageId: uuid("last_page_id"),
+}, table => [check("review_sweep_cursor_singleton", sql`${table.id} = 1`)]);
+
+export const managedIdentities = pgTable("managed_identities", {
+  userId: text("user_id").primaryKey(), email: text("email").notNull().unique(), tenant: text("tenant").notNull(),
+  phase: text("phase", { enum: ["reserved", "enrolled", "importing", "active"] }).notNull(),
+  registrationProof: text("registration_proof"), credentialEpoch: text("credential_epoch"),
+});
+
+export const managedPasswordChanges = pgTable("managed_password_changes", {
+  userId: text("user_id").primaryKey().references(() => user.id),
+  verificationId: text("verification_id").notNull(), expiresAt: time("expires_at").notNull(),
+  credentialProof: text("credential_proof").notNull(),
+});
+
+export const managedEmailJobs = pgTable("managed_email_jobs", {
+  key: text("key").primaryKey(),
+  kind: text("kind", { enum: ["invitation", "password-reset", "mention", "review-reminder"] }).notNull(),
+  subjectRef: text("subject_ref").notNull(),
+  payload: text("payload"),
+  status: text("status", { enum: ["pending", "submitting", "queued", "accepted", "rejected", "expired", "uncertain"] }).notNull().default("pending"),
+  expiresAt: time("expires_at").notNull(),
+  nextAt: time("next_at").notNull().defaultNow(),
+  providerMessageId: text("provider_message_id"),
+  errorCode: text("error_code"),
+  retryAt: time("retry_at"),
 });

@@ -1,14 +1,14 @@
-# Pages
+# Gather
 
 An open-source team wiki inspired by Notion. Write rich pages, organize them in a
 page tree and team spaces, and keep your team's knowledge, discussion and review
 history together.
 
-Pages is a [Neander](https://neander.ai) template application. Use its source to
+Gather is a [Neander](https://neander.ai) template application. Use its source to
 start your own project, customize it and deploy through ordinary Publish. It is
 MIT-licensed and independent of Notion.
 
-![Pages document editor](.neander/screenshots/document.png)
+![Gather document editor](.neander/screenshots/document.png)
 
 ## What is included
 
@@ -21,8 +21,7 @@ MIT-licensed and independent of Notion.
   not silently update a published snapshot.
 - PostgreSQL migrations and fictional sample content with generated credentials.
 
-Email delivery is optional and requires your own provider key and verified sender.
-No shared mail account, provider credentials or live workspace data is included.
+Neander provides managed email for invitations, password reset, mentions and review reminders. See [managed email](docs/MANAGED_EMAIL.md).
 See [limitations](docs/limitations.md) and the [role matrix](docs/ROLE_MATRIX.md).
 
 ## Run locally
