@@ -1,4 +1,5 @@
 import { renderGatherEmail } from "./mail-template.ts";
+import type { ManagedEmailApi } from "./managed-email-api.ts";
 
 export type Mail = {
   to: string;
@@ -11,7 +12,9 @@ export type Mail = {
 };
 export interface MailProvider {
   kind: "console" | "delivery" | "test" | "unavailable";
-  send(message: Mail): Promise<void>;
+  stableAttemptKeys?: boolean;
+  managed?: { api: ManagedEmailApi; secret: string };
+  send(message: Mail, options?: { signal?: AbortSignal }): Promise<void>;
 }
 
 export class MailDeliveryError extends Error {
@@ -20,7 +23,7 @@ export class MailDeliveryError extends Error {
 }
 
 export class MailUnavailableError extends MailDeliveryError {
-  constructor(message = "Email delivery is unavailable. Configure EMAIL_PROVIDER=resend, RESEND_API_KEY, and EMAIL_FROM.") {
+  constructor(message = "Email delivery is unavailable.") {
     super(message, 503);
   }
 }
@@ -34,19 +37,6 @@ export function createMailProvider(environment: string, configured?: MailProvide
       console.info(`\n[Development email: ${message.kind}]\nTo: ${message.to}\n${message.company ? `Workspace: ${message.company}\n` : ""}${message.url}\n`);
     },
   };
-}
-
-export function createMailProviderFromEnvironment(environment: string, settings: NodeJS.ProcessEnv = process.env): MailProvider {
-  const provider = settings.EMAIL_PROVIDER?.trim().toLowerCase();
-  if (!provider) return environment === "production" ? unavailableMailProvider(undefined, "unset") : createMailProvider(environment);
-  if (provider === "console") return environment === "production" ? unavailableMailProvider(undefined, "console") : createMailProvider(environment);
-  if (provider === "resend") {
-    if (!settings.RESEND_API_KEY?.trim() || !settings.EMAIL_FROM?.trim()) return unavailableMailProvider(undefined, "resend");
-    try { return createResendMailProvider(settings.RESEND_API_KEY.trim(), settings.EMAIL_FROM.trim()); }
-    catch (error) { return unavailableMailProvider(error instanceof Error ? error.message : undefined); }
-  }
-  if (provider === "disabled" || provider === "none") return unavailableMailProvider("Email delivery is disabled. Set EMAIL_PROVIDER=resend, RESEND_API_KEY, and EMAIL_FROM to enable it.");
-  return unavailableMailProvider("Email delivery is unavailable. EMAIL_PROVIDER must be resend or console.");
 }
 
 function unavailableMailProvider(message?: string, warningMode?: string): MailProvider {
@@ -93,26 +83,11 @@ function copyFor(message: Mail) {
   };
 }
 
-export function createResendMailProvider(apiKey: string, from: string, fetcher: typeof fetch = fetch): MailProvider {
-  if (!apiKey.trim() || !from.trim() || /[\r\n]/.test(from)) throw new MailUnavailableError();
-  const token = apiKey.trim(), sender = from.trim();
+export function formattedEmail(message: Mail) {
+  const copy = copyFor(message);
   return {
-    kind: "delivery",
-    async send(message) {
-      const copy = copyFor(message);
-      let response: Response;
-      try {
-        const text = `${copy.context}${copy.textAction}: ${message.url}`;
-        const alternatives = message.legacyTextOnly ? {} : { html: renderGatherEmail(copy, message.url) };
-        response = await fetcher("https://api.resend.com/emails", {
-          method: "POST",
-          headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", ...(message.idempotencyKey ? { "Idempotency-Key": message.idempotencyKey } : {}) },
-          body: JSON.stringify({ from: sender, to: [message.to], subject: copy.subject, text, ...alternatives }),
-        });
-      } catch {
-        throw new MailDeliveryError("Email could not be delivered. Check the provider connection and retry.");
-      }
-      if (!response.ok) throw new MailDeliveryError(`Email could not be delivered (provider returned HTTP ${response.status}).`);
-    },
+    subject: copy.subject,
+    text: `${copy.context}${copy.textAction}: ${message.url}`,
+    ...(message.legacyTextOnly ? {} : { html: renderGatherEmail(copy, message.url) }),
   };
 }

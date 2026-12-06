@@ -30,10 +30,7 @@ this directory and console-mail output private. Tests use their own temporary
 databases and must never attach a real workspace database.
 
 With no mail provider, local development prints links to the server terminal.
-Production invitation/reset delivery requires your own `EMAIL_PROVIDER=resend`,
-`RESEND_API_KEY` and `EMAIL_FROM`. Unconfigured production delivery fails clearly;
-it never falls back to printing bearer links or sending from a shared account.
-In-app collaboration and notifications do not require a provider purchase.
+Production delivery uses [the managed email binding](MANAGED_EMAIL.md). A missing binding makes production mail unavailable. Development console links stay local.
 
 The application owns its authorization decisions. See [the role matrix](ROLE_MATRIX.md)
 before changing page inheritance, archived-tree access, memberships, uploads or

@@ -7,14 +7,12 @@ Markdown exchange, archive/restore and explicit public snapshots.
 
 ## Delivery and operations
 
-Email delivery needs your own configured provider and verified sender. The
-template contains no provider credentials, delivery accounts or live workspace
-data. Registration can create an independent workspace without email delivery;
-invitation/reset requests fail clearly when production delivery is unavailable.
+The template requires Neander’s managed email endpoint for production invitations and password reset. It contains fictional data only. See [managed email](MANAGED_EMAIL.md) for the status and recovery limits.
 
-The runtime checks review reminders on startup and every minute. These checks
-are application behavior, not managed scheduler infrastructure. Review reminder
-email still requires an operator-supplied provider. Rate limiting is per-process
+Published deployments use Neander-managed EventBridge Scheduler and a declared
+Lambda. It calls the app over its provisioned HTTPS origin once per minute.
+The app stores discovery progress and pending reminders in PostgreSQL so work
+can continue on the next run. Review reminder email uses the same managed job and receipt flow. Local development uses the process worker. Rate limiting is per-process
 and keyed from the socket; arbitrary forwarded headers are not trusted.
 
 Production requires PostgreSQL, HTTPS and a strong generated auth secret. Run

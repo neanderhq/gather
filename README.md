@@ -21,8 +21,7 @@ MIT-licensed and independent of Notion.
   not silently update a published snapshot.
 - PostgreSQL migrations and fictional sample content with generated credentials.
 
-Email delivery is optional and requires your own provider key and verified sender.
-No shared mail account, provider credentials or live workspace data is included.
+Neander provides managed email for invitations, password reset, mentions and review reminders. See [managed email](docs/MANAGED_EMAIL.md).
 See [limitations](docs/limitations.md) and the [role matrix](docs/ROLE_MATRIX.md).
 
 ## Run locally

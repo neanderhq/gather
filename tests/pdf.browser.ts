@@ -80,7 +80,9 @@ test("pdf: authenticated image and table survive real page print styles and head
     browser = await chromium.launch({ headless: true, ...(process.env.CHROME_BIN ? { executablePath: process.env.CHROME_BIN } : {}) });
     const session = await browser.newContext({ viewport: { width: 718, height: 1047 } });
     await session.addInitScript(() => {
-      Object.defineProperty(window, "print", { configurable: false, writable: false, value: () => { throw new Error("System print dialogs are forbidden in this regression"); } });
+      Object.defineProperty(window, "print", { configurable: false, writable: false, value: () => {
+        document.documentElement.dataset.printedAfterDecode = document.documentElement.dataset.decodedForPrint ?? "false";
+      } });
     });
     const request = async (path: string, method = "GET", data?: unknown) => {
       const response = await session.request.fetch(origin + path, { method, data, headers: { origin } });
@@ -123,7 +125,20 @@ test("pdf: authenticated image and table survive real page print styles and head
     await page.waitForFunction(() => Array.from(document.querySelectorAll<HTMLImageElement>('[aria-label="Page content"] img')).some(image => image.complete && image.naturalWidth === 32 && image.naturalHeight === 24));
     await image.evaluate(async (element: HTMLImageElement) => { await element.decode(); });
     await page.evaluate(async () => { await document.fonts.ready; });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await image.evaluate((element: HTMLImageElement) => {
+      const decode = element.decode.bind(element);
+      element.decode = async () => {
+        await decode();
+        document.documentElement.dataset.decodedForPrint = "true";
+      };
+    });
+    await page.getByRole("button", { name: "PDF", exact: true }).click();
+    await page.waitForFunction(() => document.documentElement.dataset.printedAfterDecode !== undefined);
+    assert.equal(await page.locator("html").getAttribute("data-printed-after-decode"), "true");
+    await page.setViewportSize({ width: 718, height: 1047 });
     await page.emulateMedia({ media: "print" });
+    assert.equal(await page.locator(".pw-topbar").isVisible(), false);
     assert.equal(await image.isVisible(), true);
     const table = editor.locator("table");
     await table.waitFor();
