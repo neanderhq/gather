@@ -9,8 +9,8 @@ importers:
   .:
     dependencies:
       '@aws-sdk/client-scheduler':
-        specifier: 3.1175.0
-        version: 3.1175.0
+        specifier: 3.1181.0
+        version: 3.1181.0
       '@aws-sdk/credential-provider-node':
         specifier: 3.972.99
         version: 3.972.99
@@ -109,8 +109,8 @@ packages:
     resolution: {integrity: sha512-U4+70Pc5ZS9osnCBCE5Jha/ciHM+Yp+CNMNC/7HvYbNRk1Ldd+f7qO65W5qfhu/TCv+/ozljlXXe9Nj8419DMA==}
     engines: {node: '>=10'}
 
-  '@aws-sdk/client-scheduler@3.1175.0':
-    resolution: {integrity: sha512-VPD9mHg7oE4ZWHDDNE0nmM3w90Wcxf0WU21fd/TxmP1TCzcHGAH0HMQUc1Lgw5r42rXVC7za1+5wssj+cwx2ng==}
+  '@aws-sdk/client-scheduler@3.1181.0':
+    resolution: {integrity: sha512-c8eym7rG4wo5ROZzK/2VO1ZdE11Y8aWO4bq8sFcJCdcDjl4ij8WN6jDbRL9KgFvkDQoTYKxx91PgJZm1tQwV4Q==}
     engines: {node: '>=20.0.0'}
 
   '@aws-sdk/core@3.981.2':
@@ -2713,7 +2713,7 @@ snapshots:
 
   '@alloc/quick-lru@5.3.0': {}
 
-  '@aws-sdk/client-scheduler@3.1175.0':
+  '@aws-sdk/client-scheduler@3.1181.0':
     dependencies:
       '@aws-sdk/core': 3.981.2
       '@aws-sdk/credential-provider-node': 3.972.99
