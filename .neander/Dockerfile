@@ -1,3 +1,4 @@
+ARG NEANDER_RUNTIME_BASE=alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
 FROM node:26.13.1-alpine3.24@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5 AS tooling
 RUN npm install --global pnpm@11.18.0
 WORKDIR /app
@@ -14,11 +15,12 @@ RUN pnpm install --prod --frozen-lockfile --ignore-scripts
 # client and Node's built-in TypeScript stripping do not use that build tool.
 RUN rm -rf node_modules/.pnpm/typescript@* node_modules/.pnpm/@typescript+typescript-*@*
 
-FROM node:26.13.1-alpine3.24@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5
+FROM ${NEANDER_RUNTIME_BASE}
 WORKDIR /app
 RUN apk upgrade --no-cache \
-    && apk add --no-cache 'libcrypto3>=3.5.10-r0' 'libssl3>=3.5.10-r0' \
-    && rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /usr/local/bin/pnpm /usr/local/bin/pnpx /opt/yarn* /usr/local/bin/yarn*
+    && apk add --no-cache ca-certificates libstdc++ libatomic libcrypto3 libssl3 \
+    && addgroup -g 1000 node && adduser -D -u 1000 -G node node
+COPY --from=build /usr/local/bin/node /usr/local/bin/node
 ENV NODE_ENV=production HOST=0.0.0.0 PORT=8080
 COPY --from=production-deps --chown=node:node /app/node_modules ./node_modules
 COPY --from=build --chown=node:node /app/dist ./dist
