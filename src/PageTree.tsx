@@ -47,7 +47,7 @@ function PageItem({ page, siblings, index, depth, props }: { page: TreePage; sib
         : <span className="pw-tree-toggle" aria-hidden="true"><FileText size={13}/></span>}
       <button type="button" className="pw-tree-title" aria-current={props.currentId === page.id ? "page" : undefined} onClick={() => props.onAction("open", page)}>{title}</button>
       {actions.includes("subpage") && <button type="button" className="pw-tree-icon" aria-label={`Add a subpage to ${title}`} title="Add subpage" aria-busy={props.busy || undefined} onClick={() => props.onAction("subpage", page)}><Plus size={14}/></button>}
-      <DropdownMenu>
+      <DropdownMenu modal={false}>
         <DropdownMenuTrigger asChild><button type="button" className="pw-tree-icon" aria-label={`More actions for ${title}`} title="More actions"><MoreHorizontal size={14}/></button></DropdownMenuTrigger>
         <DropdownMenuContent align="start">
           <DropdownMenuItem onSelect={() => props.onAction("open", page)}>Open</DropdownMenuItem>
