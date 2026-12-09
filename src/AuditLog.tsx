@@ -38,7 +38,7 @@ export function AuditLog({ companyId }: { companyId: string }) {
   return <section className="wiki-audit-log" aria-label="Audit log">
     <div className="wiki-section-line"><h2>Recent activity</h2><span>{total} {total === 1 ? "event" : "events"}</span></div>
     {error && <p className="wiki-audit-error" role="alert">{error}</p>}
-    {loading ? <div className="wiki-loading" role="status"><LoaderCircle size={20} className="wiki-spinner"/>Loading audit events…</div> : events.length ? <Table className="wiki-audit-table">
+    {loading ? <div className="wiki-loading" role="status"><LoaderCircle size={20} className="wiki-spinner"/>Loading audit events…</div> : events.length ? <div className="wiki-audit-scroll" role="region" tabIndex={0} aria-label="Audit events"><Table className="wiki-audit-table">
       <TableHeader><TableRow><TableHead>Actor</TableHead><TableHead>Action</TableHead><TableHead>Target</TableHead><TableHead>Time</TableHead></TableRow></TableHeader>
       <TableBody>{events.map(event => <TableRow key={event.id}>
         <TableCell className="wiki-audit-actor">{event.actorName}</TableCell>
@@ -46,7 +46,7 @@ export function AuditLog({ companyId }: { companyId: string }) {
         <TableCell className="wiki-audit-target"><span>{event.targetLabel ?? "Unknown target"}</span><br/><code title="Raw audit target">Raw: {event.target}</code></TableCell>
         <TableCell><time dateTime={event.timestamp}>{when(event.timestamp)}</time></TableCell>
       </TableRow>)}</TableBody>
-    </Table> : !error && <div className="wiki-audit-empty">No audit events have been recorded yet.</div>}
+    </Table></div> : !error && <div className="wiki-audit-empty">No audit events have been recorded yet.</div>}
     <div className="wiki-audit-pagination" aria-label="Audit log pagination">
       <span>{loading ? "Loading events" : `Showing ${first}–${last} of ${total}`}<span className="wiki-audit-page-count"> · Page {currentPage} of {pageCount}</span></span>
       <div><Button type="button" variant="outline" size="sm" onClick={() => setOffset(Math.max(0, offset - pageSize))} disabled={loading || offset === 0}><ArrowLeft size={14}/>Previous</Button><Button type="button" variant="outline" size="sm" onClick={() => setOffset(offset + pageSize)} disabled={loading || offset + pageSize >= total || offset + pageSize > 100_000}>Next<ArrowRight size={14}/></Button></div>

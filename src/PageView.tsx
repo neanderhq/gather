@@ -80,7 +80,7 @@ function MentionTextarea({ api, pageId, value, onChange, label, placeholder, row
     requestAnimationFrame(() => { element.focus(); element.setSelectionRange(inserted.caret, inserted.caret); });
   }
   return <div className="pw-mention-field">
-    <textarea ref={input} aria-label={label} aria-autocomplete="list" aria-expanded={members.length > 0} aria-controls={members.length ? optionsId : undefined} aria-activedescendant={members.length ? `${optionsId}-${active}` : undefined} value={value} onChange={event => {
+    <textarea ref={input} aria-label={label} aria-autocomplete="list" aria-controls={members.length ? optionsId : undefined} aria-activedescendant={members.length ? `${optionsId}-${active}` : undefined} value={value} onChange={event => {
       onChange(event.target.value);
       const match = mentionQueryAt(event.target.value, event.target.selectionStart);
       setQuery(match && match.query ? match.query : null);
@@ -301,7 +301,7 @@ function PageDocument({ api, collab, members, userId, isAdmin, initialThreadId, 
     : saveState === "conflict" ? <><TriangleAlert size={14}/>Needs your review</>
     : saveState === "pending" ? <>Editing · unsaved changes</>
     : <><LoaderCircle size={14} className="wiki-spinner"/>Saving changes…</>;
-  const menuActions: { label: string; icon: LucideIcon; onSelect: () => void; disabled?: boolean; expanded?: boolean; pressed?: boolean }[] = [];
+  const menuActions: { label: string; icon: LucideIcon; onSelect: () => void; disabled?: boolean; expanded?: boolean }[] = [];
   if (canEdit && canManageSnapshot && snapshotState === "unpublished") menuActions.push({ label: snapshotBusy ? "Publishing…" : "Publish snapshot", icon: Share2, onSelect: () => void publishSnapshot(), disabled: snapshotBusy || saveState !== "saved" });
   if (canManageSnapshot && snapshotState === "published") {
     menuActions.push({ label: "Copy link", icon: Link2, onSelect: () => void copySnapshotLink(), disabled: snapshotBusy || !snapshotUrl });
@@ -312,7 +312,7 @@ function PageDocument({ api, collab, members, userId, isAdmin, initialThreadId, 
     { label: "Markdown", icon: Download, onSelect: () => void exportPage() },
     { label: printing ? "Preparing PDF…" : "PDF", icon: Printer, disabled: printing, onSelect: () => void exportPdf() },
     { label: "Discussion & history", icon: MessageSquare, onSelect: () => setPanelOpen(value => !value), expanded: panelOpen },
-    { label: favorite ? "Remove from favorites" : "Add to favorites", icon: Star, onSelect: () => void toggleFavorite(), pressed: favorite },
+    { label: favorite ? "Remove from favorites" : "Add to favorites", icon: Star, onSelect: () => void toggleFavorite() },
   );
   const actions = <>
     <span className={`pw-save pw-save-${canEdit ? saveState : "view"}`} role="status" aria-live="polite">{status}</span>
@@ -326,10 +326,10 @@ function PageDocument({ api, collab, members, userId, isAdmin, initialThreadId, 
     <Button variant="ghost" size="icon" aria-pressed={favorite} aria-label={favorite ? "Remove from favorites" : "Add to favorites"} title={favorite ? "Remove from favorites" : "Add to favorites"} onClick={() => void toggleFavorite()}><Star size={16} fill={favorite ? "currentColor" : "none"}/></Button>
     </div>
     <div className="pw-toolbar-mobile">
-      <DropdownMenu>
+      <DropdownMenu modal={false}>
         <DropdownMenuTrigger asChild><Button variant="outline" size="icon" aria-label="Page actions"><MoreHorizontal size={18}/></Button></DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-56">
-          {menuActions.map(({ label, icon: Icon, onSelect, disabled, expanded, pressed }) => <DropdownMenuItem key={label} disabled={disabled} aria-expanded={expanded} aria-pressed={pressed} onSelect={onSelect}><Icon size={16}/>{label}</DropdownMenuItem>)}
+          {menuActions.map(({ label, icon: Icon, onSelect, disabled, expanded }) => <DropdownMenuItem key={label} disabled={disabled} aria-expanded={expanded} onSelect={onSelect}><Icon size={16}/>{label}</DropdownMenuItem>)}
         </DropdownMenuContent>
       </DropdownMenu>
     </div>

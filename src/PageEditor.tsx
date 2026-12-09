@@ -40,7 +40,7 @@ export default function PageEditor({ content, editable, label, onChange, comment
   } }), [comments?.pageId]);
   const store = useMemo(() => comments ? new ServerThreadStore(comments.api, comments.pageId, new CommentAuth(comments.userId, comments.canComment, comments.isAdmin)) : undefined, [comments?.api, comments?.pageId, comments?.userId]);
   if (store) (store.auth as CommentAuth).writable = !!comments?.canComment;
-  const editor = useCreateBlockNote({ schema, initialContent: content.length ? content as unknown as Partial[] : undefined, uploadFile: editable ? uploadFile : undefined,
+  const editor = useCreateBlockNote({ schema, domAttributes: { editor: { "aria-label": label } }, initialContent: content.length ? content as unknown as Partial[] : undefined, uploadFile: editable ? uploadFile : undefined,
     extensions: store ? [CommentsExtension({ threadStore: store, schema: commentSchema, resolveUsers: async ids => ids.map(id => ({ id, username: store.rows.flatMap(thread => thread.messages).find(message => message.authorId === id)?.authorName ?? "Teammate", avatarUrl: "" })) })] : [],
   }, [store]);
   if (store) {
@@ -75,6 +75,18 @@ export default function PageEditor({ content, editable, label, onChange, comment
     if (!comments || !root.current) return;
     return attachInlineMentionAutocomplete(root.current, comments.api, comments.pageId);
   }, [comments?.api, comments?.pageId]);
+  useEffect(() => {
+    // Wide tables scroll inside BlockNote's wrapper, so keyboard users need to reach that region.
+    const element = root.current;
+    if (!element) return;
+    const labelTables = () => element.querySelectorAll<HTMLElement>(".tableWrapper:not([tabindex])").forEach(wrapper => {
+      wrapper.tabIndex = 0; wrapper.setAttribute("role", "region"); wrapper.setAttribute("aria-label", "Table");
+    });
+    labelTables();
+    const observer = new MutationObserver(labelTables);
+    observer.observe(element, { childList: true, subtree: true });
+    return () => observer.disconnect();
+  }, []);
   return <div ref={root} className="pw-editor" aria-label={label}>
     {outline && <PageOutline headings={headings} onJump={id => {
       const target = Array.from(editor.domElement?.querySelectorAll<HTMLElement>("[data-id]") ?? []).find(element => element.dataset.id === id);

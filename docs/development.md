@@ -36,3 +36,24 @@ The application owns its authorization decisions. See [the role matrix](ROLE_MAT
 before changing page inheritance, archived-tree access, memberships, uploads or
 public snapshot behavior. See [backup and restore](BACKUP_RESTORE.md) before
 handling real data. Tests and image checks are not a backup/recovery drill.
+
+## Interface framework
+
+Gather keeps its recorded design pack: the Notion-inspired document workspace
+framework `notion@0.1.0` (`reference-pilot`) on the `shadcn@1.0.0` foundation.
+Its main job is writing and organizing team documents in nested pages, which
+is what the pack covers. Settings, members, groups, spaces and the audit log
+are not covered by the pack and are built from the foundation's shadcn
+components inside the pack's shell.
+
+- The pack's colors are mapped to the foundation theme recorded in
+  `.neander/foundation.json` (accent `#2563eb`), so primary buttons, links and
+  focus rings share one accent. Do not add other accent or status colors;
+  show status with text.
+- Use the pack's type scale: nothing smaller than 12px, sentence case, and no
+  decorative uppercase or letter spacing. Buttons in one view share a size.
+- On screens narrower than 768px, controls have a 44px touch target. Small
+  text controls get a 44px hit area that does not overlap a neighbor. Wide
+  tables scroll inside a focusable, labeled region.
+- Do not edit `src/neander-design-pack/`, `.neander/design-packs/` or the
+  foundation's `src/components/ui/` files to change the look.

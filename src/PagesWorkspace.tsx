@@ -261,8 +261,8 @@ export function PagesWorkspace({ identity, path, navigate, logout }: { identity:
         {notice && <div className={`wiki-notice pw-side-notice ${notice.success ? "wiki-notice-success" : ""}`} role={notice.success ? "status" : "alert"}>{notice.text}<button type="button" className="pw-tree-icon" aria-label="Dismiss message" onClick={() => setNotice(null)}><X size={13}/></button></div>}
         {!lists && !loadError && <div className="pw-tree-empty" role="status"><LoaderCircle size={14} className="wiki-spinner"/> Loading pages…</div>}
         {lists && <>
-          <LinkList title="FAVORITES" icon={<Star size={12}/>} pages={lists.favorites} currentId={currentId} onOpen={open}/>
-          <LinkList title="RECENT" icon={<Clock size={12}/>} pages={lists.recent.slice(0, 5)} currentId={currentId} onOpen={open}/>
+          <LinkList title="Favorites" icon={<Star size={12}/>} pages={lists.favorites} currentId={currentId} onOpen={open}/>
+          <LinkList title="Recent" icon={<Clock size={12}/>} pages={lists.recent.slice(0, 5)} currentId={currentId} onOpen={open}/>
           {spaces.map(space => <SpaceTree key={space.id ?? "company"} space={space} children={children} currentId={currentId} expanded={expanded} busy={busy} canCreate={canManagePages} onToggle={toggle} onAction={action} onCreate={spaceId => void createPage({ spaceId })} onPermissions={() => space.id && openPermissions({ kind: "space", id: space.id, name: space.name })}/>)}
         </>}
       </div>
