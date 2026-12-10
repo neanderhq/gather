@@ -313,7 +313,7 @@ test("the Notion editor frames pasted embeds only after resolver approval", { ti
     const page = await browser!.newPage();
     await page.route("**/tests/fixtures/approved-embed", route => route.fulfill({
       contentType: "text/html",
-      body: "<p>Approved test frame</p>",
+      body: "<p>Approved test frame</p><script>document.body.dataset.scripts = 'enabled'</script>",
     }));
     await page.goto(origin + "/tests/fixtures/notion-embed.html");
     const editor = page.getByRole("article", { name: "Page editor" });
@@ -343,6 +343,17 @@ test("the Notion editor frames pasted embeds only after resolver approval", { ti
     await update.click();
     await page.getByTitle("Approved fixture 4", { exact: true }).waitFor();
     assert.equal(await embed.getAttribute("sandbox"), "allow-scripts");
+    const frame = page.frameLocator(".notion-embed-block iframe");
+    await frame.locator('body[data-scripts="enabled"]').waitFor();
+    const source = await embed.getAttribute("src");
+    const frameBefore = await embed.elementHandle();
+    await update.click();
+    await page.getByTitle("Approved fixture 5", { exact: true }).waitFor();
+    assert.equal(await embed.getAttribute("src"), source);
+    assert.equal(await embed.getAttribute("sandbox"), "");
+    assert.equal(await frameBefore!.evaluate(element => element.isConnected), false);
+    await frame.getByText("Approved test frame", { exact: true }).waitFor();
+    assert.equal(await frame.locator("body").getAttribute("data-scripts"), null);
   } finally {
     await browser?.close();
     await server.close();
