@@ -296,3 +296,48 @@ for (const replyInput of ["keyboard", "touch"]) test(`mobile tables and native c
     await browser?.close(); await server.close(); await store.close();
   }
 });
+
+
+test("the Notion editor frames pasted embeds only after resolver approval", { timeout: 30_000 }, async () => {
+  const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_MODULE || "playwright") as typeof import("playwright");
+  const server = await createServer({
+    configFile: false, plugins: [react()],
+    resolve: { alias: { "@": fileURLToPath(new URL("../src", import.meta.url)) } },
+    server: { host: "127.0.0.1", port: 0, strictPort: false },
+  });
+  let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
+  try {
+    await server.listen();
+    const origin = server.resolvedUrls!.local[0].replace(/\/$/, "");
+    browser = await chromium.launch({ headless: true, ...(process.env.CHROME_BIN ? { executablePath: process.env.CHROME_BIN } : {}) });
+    const page = await browser!.newPage();
+    await page.route("**/tests/fixtures/approved-embed", route => route.fulfill({
+      contentType: "text/html",
+      body: "<p>Approved test frame</p>",
+    }));
+    await page.goto(origin + "/tests/fixtures/notion-embed.html");
+    const editor = page.getByRole("article", { name: "Page editor" });
+    await editor.evaluate(element => {
+      const clipboardData = new DataTransfer();
+      const url = "https://example.test/fixture";
+      clipboardData.setData("application/x-notion-blocks", JSON.stringify([
+        { id: "copied", type: "embed", text: "", url, embed: { src: url, title: "Copied frame", sandbox: "allow-scripts" } },
+      ]));
+      element.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData }));
+    });
+    const action = page.getByRole("button", { name: "Embed link", exact: true });
+    await action.waitFor();
+    const embed = page.locator(".notion-embed-block iframe");
+    assert.equal(await embed.count(), 0);
+    await action.click();
+    await page.getByRole("alert").filter({ hasText: "Could not embed this link" }).waitFor();
+    assert.equal(await embed.count(), 0);
+    await action.click();
+    await embed.waitFor();
+    assert.equal(await embed.getAttribute("sandbox"), "");
+    assert.match(await embed.getAttribute("src") ?? "", /approved-embed$/);
+  } finally {
+    await browser?.close();
+    await server.close();
+  }
+});

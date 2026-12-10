@@ -26,6 +26,11 @@ test("pasted embeds require approval and render with the fixed frame policy", ()
   const html = renderToStaticMarkup(createElement(NotionEmbedFrame, { embed: approvedFrame }));
   assert.match(html, /<iframe\b/);
   assert.ok(html.includes(`src="${approvedFrame.src}"`));
-  assert.ok(html.includes('sandbox="allow-scripts"'));
+  assert.ok(html.includes('sandbox=""'));
+  const restricted = renderToStaticMarkup(createElement(NotionEmbedFrame, { embed: {
+    ...approvedFrame, sandbox: 'allow-scripts allow-same-origin',
+  } }));
+  assert.ok(restricted.includes('sandbox="allow-scripts"'));
+  assert.ok(!restricted.includes('allow-same-origin'));
   assert.ok(html.includes('allow="camera &#x27;none&#x27;; microphone &#x27;none&#x27;; geolocation &#x27;none&#x27;"'));
 });
