@@ -1,4 +1,5 @@
 import {branchEnd} from './NotionBlockBranches';
+import {readNotionClipboard} from './NotionClipboard';
 import * as React from 'react';
 import {createPortal} from 'react-dom';
 import {NotionButton} from './NotionPrimitives';
@@ -62,7 +63,7 @@ export function useNotionBlockSelection(root:React.RefObject<HTMLElement|null>,b
     const editor=event.target.closest<HTMLElement>('.notion-rich-editor[data-rich-block-id]');if(event.target!==root.current&&(!editor||!walkNotionBlocks(latest.current).some(block=>block.id===editor.dataset.richBlockId)))return;
     const raw=event.clipboardData.getData('application/x-notion-blocks'),plain=event.target===root.current?event.clipboardData.getData('text/plain'):'';if(!raw&&!plain)return;
     try{
-      const parsed:NotionBlock[]=raw?JSON.parse(raw):[{id:'clipboard-text',type:'text',text:plain}];if(!Array.isArray(parsed)||!parsed.length||walkNotionBlocks(parsed).some(block=>typeof block.text!=='string'||!['text','heading1','heading2','heading3','todo','bullet','numbered','quote','callout','code','divider','simple-table','columns','toggle','group','image','video','audio','file','bookmark','equation','embed','page','database','linked-database','synced','toc'].includes(block.type)))return;
+      const parsed:NotionBlock[]=raw?readNotionClipboard(raw):[{id:'clipboard-text',type:'text',text:plain}];if(!parsed.length)return;
       event.preventDefault();event.stopPropagation();
       const current=latest.current,pasted=clone(parsed),origin=Math.min(...parsed.map(block=>block.indent??0)),atLevel=(level:number)=>pasted.map(block=>({...block,indent:(block.indent??0)-origin+level}));
       const native=ids.length?undefined:nativeSelection(true);let next:NotionBlock[];
