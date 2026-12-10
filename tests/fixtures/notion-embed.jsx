@@ -9,6 +9,7 @@ createRoot(document.getElementById("root")).render(<NotionThemeProvider theme="l
     onUpdatePage={async () => true}
     resources={{ pages: [], actions: { async onResolveEmbed() {
       if (++requests === 1) return null;
-      return { title: "Approved fixture", src: location.origin + "/tests/fixtures/approved-embed", sandbox: "" };
+      const sandbox = ["", "unknown\u00a0allow-scripts", "ALLOW-SCRIPTS\tallow-same-origin"][requests - 2];
+      return { title: `Approved fixture ${requests}`, src: location.origin + "/tests/fixtures/approved-embed", sandbox };
     } } }} />
 </NotionThemeProvider>);

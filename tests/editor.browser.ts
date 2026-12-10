@@ -336,6 +336,13 @@ test("the Notion editor frames pasted embeds only after resolver approval", { ti
     await embed.waitFor();
     assert.equal(await embed.getAttribute("sandbox"), "");
     assert.match(await embed.getAttribute("src") ?? "", /approved-embed$/);
+    const update = page.getByRole("button", { name: "Update embed", exact: true });
+    await update.click();
+    await page.getByTitle("Approved fixture 3", { exact: true }).waitFor();
+    assert.equal(await embed.getAttribute("sandbox"), "");
+    await update.click();
+    await page.getByTitle("Approved fixture 4", { exact: true }).waitFor();
+    assert.equal(await embed.getAttribute("sandbox"), "allow-scripts");
   } finally {
     await browser?.close();
     await server.close();

@@ -5,7 +5,7 @@ export function NotionEmbedFrame({embed}: {embed?: {src: string; title: string; 
   return createElement('iframe', {
     src: embed.src,
     title: embed.title,
-    sandbox: embed.sandbox === undefined || embed.sandbox.split(/\s+/).includes('allow-scripts')
+    sandbox: embed.sandbox === undefined || embed.sandbox.replace(/[A-Z]/g, char => char.toLowerCase()).split(/[\t\n\f\r ]+/).includes('allow-scripts')
       ? 'allow-scripts' : '',
     allow: "camera 'none'; microphone 'none'; geolocation 'none'",
     loading: 'lazy',
