@@ -46,10 +46,12 @@ is what the pack covers. Settings, members, groups, spaces and the audit log
 are not covered by the pack and are built from the foundation's shadcn
 components inside the pack's shell.
 
-- The pack's colors are mapped to the foundation theme recorded in
-  `.neander/foundation.json` (accent `#2563eb`), so primary buttons, links and
-  focus rings share one accent. Do not add other accent or status colors;
-  show status with text.
+- The Neander template family spec sets the look: stock shadcn neutral
+  tokens with a black `#171717` primary, Inter, a 10px base radius, 36px
+  controls and a 56px header. `src/family.css` loads last and maps the
+  foundation and pack tokens to it, so primary buttons, links and focus rings
+  stay neutral. Do not add other accent or status colors; show status with
+  text.
 - Use the pack's type scale: nothing smaller than 12px, sentence case, and no
   decorative uppercase or letter spacing. Buttons in one view share a size.
 - On screens narrower than 768px, controls have a 44px touch target. Small
