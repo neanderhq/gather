@@ -1,0 +1,181 @@
+/* Neander template family spec: stock shadcn neutral tokens, black primary, Inter,
+   10px base radius, 36px controls, 56px header with a 28px mark.
+   Loaded last (after globals.css, the Notion pack, wiki.css and pages.css), so these
+   values win without editing the foundation seed or the versioned design pack. */
+
+:root {
+  --brand-accent: #171717;
+  --background: #ffffff;
+  --foreground: #171717;
+  --card: #ffffff;
+  --card-foreground: #171717;
+  --popover: #ffffff;
+  --popover-foreground: #171717;
+  --primary: #171717;
+  --primary-foreground: #ffffff;
+  --primary-hover: #2e2e2e;
+  --primary-active: #2e2e2e;
+  --secondary: #f5f5f5;
+  --secondary-foreground: #171717;
+  --muted: #f5f5f5;
+  --muted-foreground: #737373;
+  --accent: #f5f5f5;
+  --accent-foreground: #171717;
+  --border: #e5e5e5;
+  --input: #e5e5e5;
+  --ring: #a3a3a3;
+  --sidebar: #fafafa;
+  --sidebar-foreground: #171717;
+  --sidebar-primary: #171717;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #f5f5f5;
+  --sidebar-accent-foreground: #171717;
+  --sidebar-border: #e5e5e5;
+  --sidebar-ring: #a3a3a3;
+  --destructive: #dc2626;
+  --destructive-foreground: #ffffff;
+  --radius: 0.625rem;
+  --body-size: 0.875rem;
+  --body-leading: 1.25rem;
+}
+.dark {
+  --brand-accent: #fafafa;
+  --background: #0a0a0a;
+  --foreground: #fafafa;
+  --card: #171717;
+  --card-foreground: #fafafa;
+  --popover: #171717;
+  --popover-foreground: #fafafa;
+  --primary: #e5e5e5;
+  --primary-foreground: #171717;
+  --primary-hover: #d4d4d4;
+  --primary-active: #d4d4d4;
+  --secondary: #262626;
+  --secondary-foreground: #fafafa;
+  --muted: #262626;
+  --muted-foreground: #a1a1a1;
+  --accent: #262626;
+  --accent-foreground: #fafafa;
+  --border: #2e2e2e;
+  --input: #383838;
+  --ring: #737373;
+  --sidebar: #171717;
+  --sidebar-foreground: #fafafa;
+  --sidebar-primary: #e5e5e5;
+  --sidebar-primary-foreground: #171717;
+  --sidebar-accent: #262626;
+  --sidebar-accent-foreground: #fafafa;
+  --sidebar-border: #2e2e2e;
+  --sidebar-ring: #737373;
+  --destructive: #f87171;
+  --destructive-foreground: #171717;
+}
+
+/* Notion pack: keep its components, point its colors at the neutral tokens. */
+.notion-pack.notion-light,[data-ui-pack="notion"].notion-light {
+  --notion-font-family: "Inter", ui-sans-serif, system-ui, sans-serif;
+  --notion-canvas: var(--background);
+  --notion-surface: var(--sidebar);
+  --notion-subtle: var(--muted);
+  --notion-border: var(--border);
+  --notion-text: var(--foreground);
+  --notion-muted: var(--muted-foreground);
+  --notion-accent: var(--primary);
+  --notion-primary: var(--primary);
+  --notion-primary-hover: var(--primary-hover);
+  --notion-primary-foreground: var(--primary-foreground);
+  --notion-hover: var(--accent);
+  --notion-destructive: var(--destructive);
+  --notion-destructive-foreground: var(--destructive-foreground);
+  --notion-navigation-text: #404040;
+  --notion-navigation-muted: var(--muted-foreground);
+  --notion-navigation-active: var(--sidebar-accent);
+  --notion-radius-control: 8px;
+  --notion-radius-card: 14px;
+  --notion-radius-modal: 16px;
+}
+
+/* Body 14/20, small 12/16. */
+.wiki-root.notion-pack,.pw-root.notion-pack { font-size:14px; line-height:20px; }
+
+/* Sidebar: neutral surface, 56px brand row with a 28px mark and a 15px name. */
+.wiki-sidebar.notion-sidebar,.pw-sidebar { background:var(--sidebar); }
+.wiki-root.notion-pack .wiki-sidebar.notion-sidebar { padding-top:0; }
+.pw-sidebar-top { padding-top:0; }
+.wiki-workspace-heading,.pw-sidebar .wiki-workspace-heading { height:56px; gap:8px; padding:0 4px; margin-bottom:8px; }
+.wiki-workspace-avatar { width:28px; min-width:28px; height:28px; border:0; border-radius:8px; background:var(--primary); color:var(--primary-foreground); font-size:12px; font-weight:600; }
+.wiki-workspace-heading strong { font-size:15px; line-height:20px; font-weight:600; }
+.wiki-workspace-heading small { font-size:12px; line-height:16px; margin-top:0; }
+.wiki-sidebar-section { margin:16px 8px 8px; }
+.wiki-nav-item.notion-button,.pw-nav-item.notion-button { font-size:14px; line-height:20px; font-weight:400; color:#404040; border-radius:8px; }
+.wiki-nav-item.notion-button:hover,.pw-nav-item.notion-button:hover,.pw-space-toggle:hover,.pw-tree-row:hover,.pw-tree-row:focus-within { background:var(--sidebar-accent); }
+.wiki-nav-selected.notion-button,.pw-nav-selected.notion-button,.pw-tree-current,.pw-tree-current:hover { background:#efefef; color:var(--foreground); font-weight:500; }
+.wiki-nav-selected .wiki-nav-count { color:inherit; }
+.pw-tree-title { font-size:14px; color:#404040; }
+.pw-tree-current .pw-tree-title { font-weight:500; }
+button.pw-tree-toggle:hover,.pw-tree-icon:hover,.pw-pagination button:hover:not(:disabled) { background:#e5e5e5; }
+.wiki-sidebar-note { color:var(--muted-foreground); }
+.wiki-sidebar-user strong { font-size:14px; font-weight:500; }
+.wiki-avatar { background:var(--muted); color:#404040; font-weight:500; }
+.wiki-member-inactive .wiki-avatar { background:var(--muted); }
+
+/* 56px headers. */
+.wiki-topbar,.pw-topbar { height:56px; min-height:56px; }
+.wiki-topbar>div,.pw-crumbs li,.pw-crumbs li[aria-current] span,.pw-crumb-text,.wiki-private { font-size:14px; }
+
+/* Page padding 24px desktop, 16px phone; 24px gaps. */
+.wiki-settings-canvas { padding:24px; }
+.pw-canvas { padding:24px 24px 80px; }
+@media (max-width:1050px) { .wiki-settings-canvas { padding:24px; } .pw-canvas { padding:24px 24px 64px; } }
+@media (max-width:768px) { .wiki-settings-canvas,.pw-canvas { padding:16px 16px 48px; } .pw-topbar,.wiki-topbar { padding:0 16px; } .wiki-root.notion-pack .wiki-sidebar.notion-sidebar { padding:0 16px; } }
+
+/* Type scale: page title 24/32/600, section title 16/24/600. */
+.wiki-section-heading { padding-bottom:24px; margin-bottom:24px; gap:16px; }
+.wiki-section-heading h1 { font-size:24px; line-height:32px; font-weight:600; letter-spacing:-0.025em; margin:0 0 4px; }
+.wiki-section-heading p { font-size:14px; line-height:20px; }
+.wiki-page-icon { width:40px; height:40px; margin-bottom:16px; border-radius:10px; background:var(--muted); color:#404040; }
+.wiki-page-icon svg { width:20px; height:20px; }
+.wiki-section-line { margin:24px 0 16px; }
+.wiki-section-line h2 { font-size:16px; line-height:24px; font-weight:600; letter-spacing:-0.01em; }
+.wiki-section-line h2>span { min-width:20px; height:20px; border-radius:6px; background:var(--secondary); color:var(--secondary-foreground); font-size:12px; font-weight:500; vertical-align:2px; }
+.wiki-section-line>span { font-size:14px; }
+.wiki-empty h2 { font-size:16px; line-height:24px; font-weight:600; }
+.wiki-empty p { font-size:14px; line-height:20px; }
+.wiki-resource-card h2,.pw-conflict-head h2 { font-size:16px; line-height:24px; font-weight:600; }
+.pw-title { font-size:32px; line-height:40px; font-weight:600; letter-spacing:-0.025em; }
+@media (max-width:768px) { .wiki-section-heading h1 { font-size:24px; } .pw-title { font-size:24px; line-height:32px; } .wiki-page-icon { width:40px; height:40px; } }
+
+/* Body text in lists and tables at 14px; metadata stays 12px. */
+.wiki-person strong,.wiki-group-person strong,.wiki-invitation-row,.pw-card-list button,.pw-trash strong,.pw-search-results strong,.pw-review-list strong,.pw-inbox-list li>div,.pw-review-list li>div,.wiki-explainer,.wiki-readonly,.pw-permissions p,.pw-permission-list li>span,.pw-permission-confirm { font-size:14px; line-height:20px; }
+.wiki-person strong { font-weight:500; }
+.wiki-member-status,.wiki-role-label { font-size:14px; }
+.wiki-explainer strong { color:var(--foreground); }
+.wiki-readonly { color:var(--foreground); border-radius:8px; }
+.pw-anchor-status { color:var(--foreground); }
+.wiki-you,.wiki-invitation-row [data-slot="badge"] { background:var(--secondary); color:var(--secondary-foreground); font-weight:500; }
+.wiki-member-table-head,.wiki-audit-table th { background:var(--sidebar); }
+.wiki-member-row { border-bottom-color:var(--border); }
+.wiki-member-status i,.wiki-member-inactive .wiki-member-status i { background:currentColor; }
+
+/* Buttons and inputs: 36px default at 14px; 8px radius. */
+.wiki-section-heading>button,.wiki-empty button,.wiki-resource-card>button,.wiki-invitation-row>button,.wiki-audit-pagination button,.pw-sidebar .wiki-full,.wiki-role-select { font-size:14px; }
+.wiki-form-field label { font-size:14px; font-weight:500; }
+.wiki-form-field input { font-size:14px; border-color:var(--input); }
+@media (min-width:768px) {
+  .wiki-form-field input { min-height:36px; }
+  .pw-menu-button { width:36px; height:36px; }
+}
+.pw-menu-button { border-radius:8px; }
+.pw-review-field select,.pw-filter,.pw-panel-form textarea { border-radius:8px; border-color:var(--input); font-size:14px; }
+.wiki-notice { border-radius:8px; }
+.wiki-text-link { color:var(--foreground); text-decoration:underline; text-underline-offset:3px; }
+
+/* Cards 14px radius, 24px padding; dialogs 16px radius. */
+.wiki-resource-card,.pw-search-form { border-radius:14px; padding:24px; }
+.pw-card-list { gap:16px; }
+.pw-card-list button { border-radius:14px; padding:24px; }
+.pw-card-list button:hover { background:var(--sidebar); }
+.wiki-empty,.pw-page-panel,.pw-conflict { border-radius:14px; }
+.wiki-empty-icon,.wiki-resource-icon { background:var(--muted); color:#404040; }
+.wiki-empty-icon { border-radius:14px; }
+[data-slot="dialog-content"],[data-slot="alert-dialog-content"] { border-radius:16px; }
