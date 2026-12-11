@@ -77,6 +77,7 @@ async function verifyInvitation(browser,origin,db,invitedBy,admin,mail) {
   } finally { for(const context of contexts)await context.close(); }
 }
 async function main() {
+  const startupOnly=process.argv[2] === "--startup-only";
   const image=process.env.NEANDER_TEMPLATE_IMAGE, database=process.env.NEANDER_TEMPLATE_TEST_DATABASE_URL;
   const password=process.env.DEMO_PASSWORD, secret=process.env.BETTER_AUTH_SECRET;
   assert.ok(image && database && password && secret, "Supply the built image, disposable database and generated test credentials");
@@ -85,8 +86,10 @@ async function main() {
   const configured=new URL(process.env.NEANDER_TEMPLATE_TEST_ORIGIN || process.env.APP_URL || "http://127.0.0.1:8080");
   assert.ok(["127.0.0.1","localhost"].includes(configured.hostname));
   // The private publisher starts with a clean runner, not app CI's browser cache.
-  console.info("Provisioning pinned Playwright Chromium for template verification.");
-  await exec("pnpm",["exec","playwright","install","--with-deps","chromium"],{timeout:300000,maxBuffer:4*1024*1024});
+  if (!startupOnly) {
+    console.info("Provisioning pinned Playwright Chromium for template verification.");
+    await exec("pnpm",["exec","playwright","install","--with-deps","chromium"],{timeout:300000,maxBuffer:4*1024*1024});
+  }
   const directory=await mkdtemp(join(tmpdir(),"pages-image-check-"));
   const name="pages-image-check-"+randomUUID().slice(0,12), contexts=[];
   const db=new Client({connectionString:database});await db.connect();
@@ -172,6 +175,11 @@ async function main() {
     await exec("docker",["run","--detach","--name",name,"--mount",`type=bind,src=${bundle},dst=/run/secrets/neander_environment,readonly`,...networking,...fixture,image],{timeout:60000});started=true;
     upstreamPort=process.platform==="linux" ? Number(configured.port || 8080) : Number((await exec("docker",["port",name,"8080/tcp"])).stdout.trim().split(":").at(-1));
     await ready();
+    if (startupOnly) {
+      assert.equal(configuredSchedule?.Target.Arn,functionArn);
+      console.info("PASS: migrated Gather image starts with the identity and scheduler fixtures.");
+      return;
+    }
     async function client() {
       const context=await request.newContext({baseURL:origin,ignoreHTTPSErrors:true,extraHTTPHeaders:{origin}});contexts.push(context);return context;
     }
