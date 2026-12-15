@@ -1,6 +1,7 @@
 import { managedEmailLabels, type ManagedEmailStatus } from "./email-status";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from "react";
-import { Archive, Bell, BookOpen, Check, Clock, ClipboardCheck, FileText, FolderUp, Home, LoaderCircle, LogOut, Menu, Plus, RotateCcw, Search, Settings, Star, X } from "lucide-react";
+import { DropdownMenu } from "radix-ui";
+import { ChevronDown, PanelLeftClose, PanelLeftOpen, Archive, Bell, BookOpen, Check, Clock, ClipboardCheck, FileText, FolderUp, Home, LoaderCircle, LogOut, Menu, Plus, RotateCcw, Search, Settings, Star, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -52,6 +53,7 @@ export function PagesWorkspace({ identity, path, navigate, logout }: { identity:
   const collaboration = useMemo(() => collabApi(companyId), [companyId]);
   const [workspace, setWorkspace] = useState<Workspace | null>(null), [lists, setLists] = useState<Lists | null>(null);
   const [loadError, setLoadError] = useState(""), [notice, setNotice] = useState<{ text: string; success?: boolean } | null>(null), [busy, setBusy] = useState(false);
+  const [compact, setCompact] = useState(false);
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set()), [navOpen, setNavOpen] = useState(false);
   const [dialog, setDialog] = useState<Dialogs>(null), [dialogError, setDialogError] = useState(""), [moveTarget, setMoveTarget] = useState({ space: "company", parent: "top" });
   const [importSpace, setImportSpace] = useState("company"), [importFiles, setImportFiles] = useState<File[]>([]);
@@ -223,9 +225,25 @@ export function PagesWorkspace({ identity, path, navigate, logout }: { identity:
   const movePage = dialog?.kind === "move" ? dialog.page : null;
   const blockedParents = movePage ? descendants(children, movePage.id) : new Set<string>();
   const parentOptions = (lists?.pages ?? []).filter(page => (page.spaceId ?? "company") === moveTarget.space && page.role === "editor" && !blockedParents.has(page.id));
-  const topbar = (crumbs: ReactNode, actions?: ReactNode) => <header className="pw-topbar">
+  const topbar = (crumbs: ReactNode, actions?: ReactNode) => <header data-ui="shell-header" className="pw-topbar">
     <button ref={menuButton} type="button" className="pw-menu-button" aria-label="Open navigation" aria-expanded={navOpen} aria-controls="pw-sidebar" onClick={() => setNavOpen(true)}><Menu size={18}/></button>
-    <div className="pw-topbar-crumbs">{crumbs}</div>{actions && <div className="pw-topbar-actions">{actions}</div>}
+    <nav aria-label="Breadcrumb" className="pw-topbar-crumbs">
+      <a href="/" onClick={e => { e.preventDefault(); go("/"); }}>Gather</a>
+      <span aria-hidden="true">/</span><span aria-current="page">{crumbs}</span>
+    </nav>{actions && <div className="pw-topbar-actions">{actions}</div>}
+    <DropdownMenu.Root>
+      <DropdownMenu.Trigger data-ui="account" aria-label={`${initials(identity.user.name)} Account menu for ${identity.user.name}`}>
+        <span aria-hidden="true" data-ui="avatar">{initials(identity.user.name)}</span><ChevronDown size={16} />
+      </DropdownMenu.Trigger>
+      <DropdownMenu.Portal>
+        <DropdownMenu.Content align="end" className="family-menu" collisionPadding={12}>
+          <DropdownMenu.Label><strong>{identity.user.name}</strong><small>{identity.user.email}</small><small>{companyName}</small></DropdownMenu.Label>
+          <DropdownMenu.Item onSelect={() => void logout().catch(failure => setNotice({ text: message(failure) }))}>
+            <LogOut size={16} /> Sign out
+          </DropdownMenu.Item>
+        </DropdownMenu.Content>
+      </DropdownMenu.Portal>
+    </DropdownMenu.Root>
   </header>;
   const events = useMemo(() => ({
     onOpen: (id: string) => open(id),
@@ -236,13 +254,17 @@ export function PagesWorkspace({ identity, path, navigate, logout }: { identity:
   }), [refreshQuietly, query, openPermissions]);
 
   const nav = (key: string, label: string, icon: ReactNode, target: string, selected: boolean) =>
-    <NavigationButton key={key} variant="ghost" className={`pw-nav-item ${selected ? "pw-nav-selected" : ""}`} aria-current={selected ? "page" : undefined} onClick={() => go(target)}>{icon}{label}</NavigationButton>;
+    <NavigationButton key={key} title={label} aria-label={label} data-ui="destination" variant="ghost" className={`pw-nav-item ${selected ? "pw-nav-selected" : ""}`} aria-current={selected ? "page" : undefined} onClick={() => go(target)}>{icon}{label}</NavigationButton>;
   return <NotionThemeProvider theme="light"><div className={`notion-pack notion-light pw-root ${navOpen ? "pw-nav-open" : ""}`} data-ui-pack="notion">
     <a href="#workspace-content" className="wiki-skip-link">Skip to page</a>
     {navOpen && <button type="button" className="pw-scrim" aria-label="Close navigation" tabIndex={-1} onClick={() => { setNavOpen(false); menuButton.current?.focus(); }}/>}
-    <aside id="pw-sidebar" ref={sidebar} className="pw-sidebar" aria-label="Workspace navigation" role={navOpen ? "dialog" : undefined} aria-modal={navOpen ? true : undefined}>
+    <aside data-ui="sidebar" data-compact={compact} id="pw-sidebar" ref={sidebar} className="pw-sidebar" aria-label="Workspace navigation" role={navOpen ? "dialog" : undefined} aria-modal={navOpen ? true : undefined}>
       <div className="pw-sidebar-top">
-        <div className="wiki-workspace-heading"><span className="wiki-workspace-avatar">{initials(companyName)}</span><div><strong>{companyName}</strong><small>Gather</small></div>
+        <div className="wiki-workspace-heading"><span className="pw-product"><span data-ui="brand-mark"><BookOpen /></span><span data-ui="brand-name">Gather</span></span>
+          <button type="button" data-ui="rail-toggle" aria-expanded={!compact}
+            aria-label={compact ? "Expand navigation" : "Collapse navigation"} onClick={() => setCompact(!compact)}>
+            {compact ? <span data-ui="brand-mark"><BookOpen /><PanelLeftOpen /></span> : <PanelLeftClose size={16} />}
+          </button>
           <button type="button" className="pw-tree-icon pw-close-nav" aria-label="Close navigation" onClick={() => { setNavOpen(false); menuButton.current?.focus(); }}><X size={16}/></button></div>
         {identity.companies.length > 1 && <Select value={companyId} onValueChange={switchCompany}><SelectTrigger aria-label="Switch workspace" className="wiki-full"><SelectValue/></SelectTrigger><SelectContent>{identity.companies.map(company => <SelectItem value={company.companyId} key={company.companyId}>{company.name}</SelectItem>)}</SelectContent></Select>}
         <nav aria-label="Workspace" className="pw-nav">
@@ -266,7 +288,6 @@ export function PagesWorkspace({ identity, path, navigate, logout }: { identity:
           {spaces.map(space => <SpaceTree key={space.id ?? "company"} space={space} children={children} currentId={currentId} expanded={expanded} busy={busy} canCreate={canManagePages} onToggle={toggle} onAction={action} onCreate={spaceId => void createPage({ spaceId })} onPermissions={() => space.id && openPermissions({ kind: "space", id: space.id, name: space.name })}/>)}
         </>}
       </div>
-      <div className="wiki-sidebar-user"><span className="wiki-avatar">{initials(identity.user.name)}</span><div><strong>{identity.user.name}</strong><small>{identity.user.email}</small></div><Button variant="ghost" size="icon" aria-label="Sign out" title="Sign out" onClick={() => void logout().catch(failure => setNotice({ text: message(failure) }))}><LogOut size={16}/></Button></div>
     </aside>
     <div className="pw-main">
       {loadError ? <>{topbar(null)}<main id="workspace-content" className="pw-canvas" tabIndex={-1}><div className="wiki-message-wrap"><div className="wiki-notice" role="alert">{loadError}</div><Button variant="outline" onClick={() => window.location.reload()}>Try again</Button></div></main></>

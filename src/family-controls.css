@@ -1,0 +1,109 @@
+[data-ui="brand-mark"] {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: #dbeafe;
+  color: #1e40af;
+}
+[data-ui="brand-mark"] svg { width: 16px; height: 16px; }
+[data-ui="brand-name"] { font-size: 14px; font-weight: 600; line-height: 20px; white-space: nowrap; }
+[data-ui="brand-mark"][data-auth] { width: 44px; height: 44px; }
+[data-ui="brand-mark"][data-auth] svg { width: 24px; height: 24px; }
+[data-auth] + [data-ui="brand-name"] { font-size: 28px; line-height: 1.2; }
+
+/* Import once after the app theme. Keep focus, disabled and sizing behavior
+   on the underlying Button. Apply data-progress-fill to the indicator only. */
+/* Use the same paint without giving selection controls the action role. */
+body :is(.family-primary,.wiki-auth-primary,.notion-button-primary), [data-progress-fill="neutral"],
+:is([data-slot="checkbox"], [data-slot="radio-group-item"], [data-slot="switch"])[data-state="checked"],
+[data-slot="checkbox"][data-state="indeterminate"],
+[data-slot="toggle"][data-state="on"] {
+  --action-blue: linear-gradient(to bottom, #3376b7, #1769b0 55%, #2069aa);
+  background-color: #1769b0;
+  background-image: var(--action-blue);
+}
+input:is([type="checkbox"], [type="radio"]) { accent-color: #1769b0; }
+:is([data-slot="checkbox"], [data-slot="radio-group-item"], [data-slot="switch"])[data-state="checked"],
+[data-slot="checkbox"][data-state="indeterminate"],
+[data-slot="toggle"][data-state="on"] {
+  color: white;
+  border-color: #0c589c;
+  &[aria-invalid="true"] { border-color: var(--destructive, #b91c1c); }
+}
+[data-slot="radio-group-item"][data-state="checked"] [data-slot="radio-group-indicator"] svg {
+  fill: currentColor;
+}
+[data-slot="switch"][data-state="checked"] [data-slot="switch-thumb"] {
+  background-color: white;
+}
+:is(body :is(.family-primary,.wiki-auth-primary,.notion-button-primary), body .family-secondary) {
+  border: 1px solid var(--border);
+  border-radius: 0.625rem;
+  font-weight: 500;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 7%);
+}
+body :is(.family-primary,.wiki-auth-primary,.notion-button-primary) {
+  border-color: #0c589c;
+  color: white;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 32%), 0 1px 2px rgb(0 0 0 / 10%);
+}
+body .family-secondary {
+  background: var(--background);
+  color: var(--foreground);
+}
+@media (hover: hover) {
+  body :is(.family-primary,.wiki-auth-primary,.notion-button-primary):hover:where(:not(:disabled, [aria-disabled="true"], [aria-busy="true"])) {
+    background-image: linear-gradient(#205c97, #0c4781);
+    border-color: #083d70;
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 25%), 0 2px 4px rgb(12 71 129 / 22%);
+  }
+  body .family-secondary:hover:where(:not(:disabled, [aria-disabled="true"])) {
+    background: var(--muted);
+  }
+}
+body :is(.family-primary,.wiki-auth-primary,.notion-button-primary):active:where(:not(:disabled, [aria-disabled="true"])) {
+  background: #10528d;
+}
+body .family-secondary:active:where(:not(:disabled, [aria-disabled="true"])) {
+  background: var(--accent);
+  box-shadow: inset 0 1px 2px rgb(0 0 0 / 10%);
+}
+
+
+body :is(input, textarea, select):not([type="checkbox"], [type="radio"]):focus {
+  border-color: #626262;
+  box-shadow: none;
+}
+
+[data-ui="account"] { display: inline-flex; align-items: center; gap: 6px; padding: 4px; background: transparent; border: 0; color: inherit; cursor: pointer; }
+[data-ui="avatar"] { display: grid; place-items: center; border-radius: 50%; width: 32px; height: 32px; font: 600 12px/1 system-ui; background: #ccfbf1; color: #115e59; }
+.family-menu { z-index: 100; width: min(240px, 90vw); padding: 6px; background: var(--background); color: var(--foreground); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 6px 20px #0002; overflow-wrap: anywhere; }
+.family-menu > div, .family-menu [role="menuitem"] { padding: 8px 10px; }
+.family-menu small { display: block; color: var(--muted-foreground); }
+.family-menu [role="menuitem"] { display: block; width: 100%; text-align: left; border-radius: 6px; cursor: pointer; }
+.family-menu [data-highlighted] { background: var(--muted); outline: none; }
+
+.pw-sidebar .wiki-workspace-heading { margin-bottom: 2px; flex: none; }
+.pw-product { display: inline-flex; align-items: center; gap: 8px; margin-right: auto; }
+.pw-topbar-crumbs { display: flex; gap: 8px; align-items: center; min-width: 0; }
+.pw-topbar-crumbs > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pw-sidebar [data-ui="rail-toggle"] { display: none; }
+@media (min-width: 769px) {
+  .pw-root .pw-sidebar { flex-basis: 256px; width: 256px; }
+  .pw-sidebar [data-ui="rail-toggle"] { display: grid; place-items: center; border: 0; background: transparent; padding: 0; width: 32px; height: 32px; cursor: pointer; }
+  .pw-sidebar[data-compact="true"] {
+    width: 48px; flex-basis: 48px;
+    & .pw-sidebar-top { padding-inline: 5px; }
+    & .pw-sidebar-scroll, & .pw-product, & .pw-sidebar-top > :not(.wiki-workspace-heading, nav) { display: none; }
+    & .pw-nav-item.notion-button { gap: 0; padding: 0; justify-content: center; font-size: 0; }
+    & [data-ui="rail-toggle"] svg:last-child { display: none; }
+    & [data-ui="rail-toggle"]:is(:hover,:focus-visible) svg:first-child { display: none; }
+    & [data-ui="rail-toggle"]:is(:hover,:focus-visible) svg:last-child { display: block; }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .pw-sidebar { transition: flex-basis 180ms ease, width 180ms ease; }
+  }
+}

@@ -1,3 +1,4 @@
+
 import { managedEmailLabels } from "./email-status";
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
 import { BookOpen, ArrowRight, ArrowLeft, Users, UsersRound, PanelsTopLeft, Settings, ShieldCheck, Plus, LogOut, UserRoundMinus, Mail, ChevronRight, LoaderCircle, Copy, ScrollText } from "lucide-react";
@@ -40,7 +41,7 @@ function BusyLabel({ busy, children }: { busy: boolean; children: ReactNode }) {
   return <>{busy && <LoaderCircle className="wiki-spinner" size={16} aria-hidden="true" />}{children}</>;
 }
 function Brand() {
-  return <span className="wiki-brand"><span className="wiki-brand-mark"><BookOpen size={19} strokeWidth={1.8} /></span>Gather</span>;
+  return <span className="wiki-brand"><span data-ui="brand-mark" data-auth="" aria-hidden="true"><BookOpen /></span><span data-ui="brand-name">Gather</span></span>;
 }
 function AuthLayout({ children }: { children: ReactNode }) {
   return <div className="wiki-auth"><div className="wiki-auth-column"><div className="wiki-auth-brand"><Brand /></div><main className="wiki-auth-card">{children}</main><p className="wiki-auth-footnote">A shared foundation for your company’s knowledge.</p></div></div>;

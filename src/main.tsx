@@ -8,4 +8,5 @@ import "./neander-design-pack/notion/0.1.0/pack.css";
 import "./wiki.css";
 import App from "./App";
 import "./family.css";
+import "./family-controls.css";
 createRoot(document.getElementById("root")!).render(<App/>);
