@@ -54,6 +54,13 @@ export function PagesWorkspace({ identity, path, navigate, logout }: { identity:
   const [workspace, setWorkspace] = useState<Workspace | null>(null), [lists, setLists] = useState<Lists | null>(null);
   const [loadError, setLoadError] = useState(""), [notice, setNotice] = useState<{ text: string; success?: boolean } | null>(null), [busy, setBusy] = useState(false);
   const [compact, setCompact] = useState(false);
+  const [createOpen, setCreateOpen] = useState(false);
+  useEffect(() => {
+    const media = window.matchMedia("(max-width: 768px)");
+    const close = () => setCreateOpen(false);
+    media.addEventListener("change", close);
+    return () => media.removeEventListener("change", close);
+  }, []);
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set()), [navOpen, setNavOpen] = useState(false);
   const [dialog, setDialog] = useState<Dialogs>(null), [dialogError, setDialogError] = useState(""), [moveTarget, setMoveTarget] = useState({ space: "company", parent: "top" });
   const [importSpace, setImportSpace] = useState("company"), [importFiles, setImportFiles] = useState<File[]>([]);
@@ -236,10 +243,11 @@ export function PagesWorkspace({ identity, path, navigate, logout }: { identity:
         <span aria-hidden="true" data-ui="avatar">{initials(identity.user.name)}</span><ChevronDown size={16} />
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
-        <DropdownMenu.Content align="end" className="family-menu" collisionPadding={12}>
-          <DropdownMenu.Label><strong>{identity.user.name}</strong><small>{identity.user.email}</small><small>{companyName}</small></DropdownMenu.Label>
+        <DropdownMenu.Content align="end" className="family-menu" sideOffset={8} collisionPadding={16}>
+          <DropdownMenu.Label><strong data-account-name>{identity.user.name}</strong><small data-account-email>{identity.user.email}</small><small>{companyName}</small></DropdownMenu.Label>
+          <DropdownMenu.Separator />
           <DropdownMenu.Item onSelect={() => void logout().catch(failure => setNotice({ text: message(failure) }))}>
-            <LogOut size={16} /> Sign out
+            <LogOut size={16} aria-hidden="true" /><span>Sign out</span>
           </DropdownMenu.Item>
         </DropdownMenu.Content>
       </DropdownMenu.Portal>
@@ -254,7 +262,7 @@ export function PagesWorkspace({ identity, path, navigate, logout }: { identity:
   }), [refreshQuietly, query, openPermissions]);
 
   const nav = (key: string, label: string, icon: ReactNode, target: string, selected: boolean) =>
-    <NavigationButton key={key} title={label} aria-label={label} data-ui="destination" variant="ghost" className={`pw-nav-item ${selected ? "pw-nav-selected" : ""}`} aria-current={selected ? "page" : undefined} onClick={() => go(target)}>{icon}{label}</NavigationButton>;
+    <NavigationButton key={key} title={label} aria-label={label} data-ui="destination" variant="ghost" className={`pw-nav-item ${selected ? "pw-nav-selected" : ""}`} aria-current={selected ? "page" : undefined} onClick={() => go(target)}>{icon}<span>{label}</span></NavigationButton>;
   return <NotionThemeProvider theme="light"><div className={`notion-pack notion-light pw-root ${navOpen ? "pw-nav-open" : ""}`} data-ui-pack="notion">
     <a href="#workspace-content" className="wiki-skip-link">Skip to page</a>
     {navOpen && <button type="button" className="pw-scrim" aria-label="Close navigation" tabIndex={-1} onClick={() => { setNavOpen(false); menuButton.current?.focus(); }}/>}
@@ -275,9 +283,20 @@ export function PagesWorkspace({ identity, path, navigate, logout }: { identity:
           {nav("trash", "Archive", <Archive size={16}/>, "/trash", view === "trash")}
           {nav("settings", "Settings", <Settings size={16}/>, "/settings", false)}
         </nav>
-        {canManagePages && <Button className="wiki-full pw-new" disabled={!lists} aria-busy={busy || undefined} onClick={() => void createPage({ spaceId: null })}><Plus size={15}/>New page</Button>}
-        {(canManagePages || lists?.pages.some(page => page.role === "editor")) && <Button variant="outline" className="wiki-full" disabled={!lists} onClick={() => { setTemplatesOpen(true); setNavOpen(false); }}>New page from template</Button>}
-        {canManagePages && <Button variant="outline" className="wiki-full" disabled={!lists} onClick={() => { setImportSpace("company"); setImportFiles([]); setDialogError(""); setDialog({ kind: "import" }); }}><FolderUp size={15}/>Import Markdown</Button>}
+        {canManagePages ? <DropdownMenu.Root open={createOpen} onOpenChange={setCreateOpen}>
+          <DropdownMenu.Trigger asChild>
+            <Button className="wiki-full pw-new" disabled={!lists || busy}>
+              <Plus size={16} aria-hidden="true"/>New page<ChevronDown size={16} aria-hidden="true"/>
+            </Button>
+          </DropdownMenu.Trigger>
+          <DropdownMenu.Portal>
+            <DropdownMenu.Content align="start" className="family-menu pw-create-menu" sideOffset={6} collisionPadding={12}>
+              <DropdownMenu.Item onSelect={() => void createPage({ spaceId: null })}><FileText size={16}/>Blank page</DropdownMenu.Item>
+              <DropdownMenu.Item onSelect={() => { setTemplatesOpen(true); setNavOpen(false); }}><BookOpen size={16}/>New page from template</DropdownMenu.Item>
+              <DropdownMenu.Item onSelect={() => { setNavOpen(false); setImportSpace("company"); setImportFiles([]); setDialogError(""); setDialog({ kind: "import" }); }}><FolderUp size={16}/>Import Markdown</DropdownMenu.Item>
+            </DropdownMenu.Content>
+          </DropdownMenu.Portal>
+        </DropdownMenu.Root> : lists?.pages.some(page => page.role === "editor") && <Button className="wiki-full" onClick={() => { setTemplatesOpen(true); setNavOpen(false); }}>New page from template</Button>}
       </div>
       <div className="pw-sidebar-scroll">
         {notice && <div className={`wiki-notice pw-side-notice ${notice.success ? "wiki-notice-success" : ""}`} role={notice.success ? "status" : "alert"}>{notice.text}<button type="button" className="pw-tree-icon" aria-label="Dismiss message" onClick={() => setNotice(null)}><X size={13}/></button></div>}
@@ -391,7 +410,7 @@ function InboxView({ api, feed, onOpen }: { api: ReturnType<typeof collabApi>; f
   }
   const labels: Record<Notification["kind"], string> = { mention: "mentioned you", comment: "commented on a page", access: "changed page access", review_due: "page review is due" };
   return <>
-    <div className="wiki-section-heading"><div><span className="wiki-page-icon"><Bell size={25}/></span><h1>Notifications</h1><p>Mentions, comments, access changes and pages that need review.</p></div><Button variant="outline" disabled={busy || loading} onClick={() => void feed.refresh()}>{loading ? "Refreshing…" : "Refresh"}</Button>{notifications?.some(item => !item.readAt) && <Button variant="outline" disabled={busy || loading} onClick={() => void markAll()}>Mark all read</Button>}</div>
+    <div className="wiki-section-heading"><div><span className="wiki-page-icon"><Bell size={25}/></span><h1>Notifications</h1><p>Mentions, comments, access changes and pages that need review.</p></div><Button variant="outline" disabled={busy || loading} onClick={() => void feed.refresh()}>{loading ? "Refreshing…" : "Check for updates"}</Button>{notifications?.some(item => !item.readAt) && <Button variant="outline" disabled={busy || loading} onClick={() => void markAll()}>Mark all read</Button>}</div>
     {(error || emailError) && <div className="wiki-notice" role="alert">{error || emailError}{error && <Button variant="outline" size="sm" disabled={busy || loading} onClick={() => void feed.refresh()}>Retry notifications</Button>}</div>}
     {!notifications ? !error && <div className="wiki-loading" role="status"><LoaderCircle size={20} className="wiki-spinner"/>Loading notifications…</div>
       : notifications.length ? <ul className="pw-inbox-list">{notifications.map(item => <li key={item.id} className={!item.readAt ? "pw-inbox-unread" : ""}><div><strong>{item.actorName ?? "Workspace"}</strong> {labels[item.kind]}{item.pageTitle && <>: <b>{item.pageTitle}</b></>}<small>{when(item.createdAt)}</small>{["mention", "review_due"].includes(item.kind) && <small>{item.emailError ?? (item.emailStatus in managedEmailLabels ? managedEmailLabels[item.emailStatus as ManagedEmailStatus] : item.emailStatus === "sent" ? "Email sent." : item.emailStatus === "sending" ? "Email is being delivered…" : "")}</small>}</div>{item.pageId && <Button variant="outline" size="sm" disabled={busy} onClick={() => void markRead(item, true)}>Open page</Button>}{(item.emailStatus === "failed" || item.emailStatus === "unavailable") && <Button variant="outline" size="sm" disabled={busy} onClick={() => void retryEmail(item)}>Retry email</Button>}{!item.readAt && <Button variant="ghost" size="sm" disabled={busy} onClick={() => void markRead(item, false)}>Mark read</Button>}</li>)}</ul>

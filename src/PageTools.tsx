@@ -1,3 +1,4 @@
+import { RefreshCw } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
@@ -14,12 +15,18 @@ export function PageBacklinks({ api, pageId, onOpen }: { api: CollabApi; pageId:
     api.backlinks(pageId).then(result => { if (active) setPages(result.pages); }).catch(failure => { if (active) setError(message(failure)); });
     return () => { active = false; };
   }, [api, pageId, attempt]);
-  return <section className="pw-page-tools pw-backlinks" aria-label="Backlinks"><h2>Backlinks</h2>
-    {error ? <div role="alert"><p>{error}</p><Button variant="outline" size="sm" onClick={() => setAttempt(value => value + 1)}>Retry backlinks</Button></div>
+  return <section className="pw-page-tools pw-backlinks" aria-label="Backlinks"><div className="pw-backlink-heading">
+      <h2>Backlinks</h2>
+      <Button variant="ghost" size="icon" aria-label="Refresh backlinks" title="Refresh backlinks"
+        disabled={!pages && !error} onClick={() => setAttempt(value => value + 1)}>
+        <RefreshCw size={16} aria-hidden="true" className={!pages && !error ? "wiki-spinner" : undefined}/>
+      </Button>
+    </div>
+    <span role="status" className="sr-only">{pages && `${pages.length} backlinks`}</span>
+    {error ? <div role="alert"><p>{error}</p></div>
       : !pages ? <p role="status">Loading backlinks…</p>
       : pages.length ? <ul>{pages.map(page => <li key={page.id}><button type="button" className="wiki-text-link" onClick={() => onOpen(page.id)}>{page.title || "Untitled"}</button></li>)}</ul>
       : <p>No pages you can access link here yet.</p>}
-    <Button variant="ghost" size="sm" onClick={() => setAttempt(value => value + 1)}>Refresh backlinks</Button>
   </section>;
 }
 
