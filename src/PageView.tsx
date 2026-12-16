@@ -318,14 +318,9 @@ function PageDocument({ api, collab, members, userId, isAdmin, initialThreadId, 
     <span className={`pw-save pw-save-${canEdit ? saveState : "view"}`} role="status" aria-live="polite">{status}</span>
     <div className="pw-toolbar-desktop">
     <Button variant="outline" size="sm" disabled={canEdit && saveState !== "saved"} onClick={() => events.onShare(page.id, savedTitle || "Untitled")}><Share2 size={15}/>Share</Button>
-    {canEdit && canManageSnapshot && snapshotState === "unpublished" && <Button variant="outline" size="sm" disabled={snapshotBusy || saveState !== "saved"} onClick={() => void publishSnapshot()}><Share2 size={15}/>{snapshotBusy ? "Publishing…" : "Publish snapshot"}</Button>}
-    {canManageSnapshot && snapshotState === "published" && <><Button variant="outline" size="sm" disabled={snapshotBusy || !snapshotUrl} title={snapshotUrl ? "Copy the public snapshot link" : "The token is not stored; revoke and publish again to create a new link"} onClick={() => void copySnapshotLink()}><Link2 size={15}/>Copy link</Button><Button variant="outline" size="sm" disabled={snapshotBusy} onClick={() => void revokeSnapshot()}>Revoke link</Button></>}
-    <Button variant="outline" size="sm" onClick={() => void exportPage()}><Download size={15}/>Markdown</Button>
-    <Button variant="outline" size="sm" disabled={printing} onClick={() => void exportPdf()} title="Print this page or save it as a PDF"><Printer size={15}/>{printing ? "Preparing PDF…" : "PDF"}</Button>
-    <Button variant="outline" size="sm" aria-expanded={panelOpen} onClick={() => setPanelOpen(value => !value)}><MessageSquare size={15}/>Discussion & history</Button>
     <Button variant="ghost" size="icon" aria-pressed={favorite} aria-label={favorite ? "Remove from favorites" : "Add to favorites"} title={favorite ? "Remove from favorites" : "Add to favorites"} onClick={() => void toggleFavorite()}><Star size={16} fill={favorite ? "currentColor" : "none"}/></Button>
     </div>
-    <div className="pw-toolbar-mobile">
+    <div className="pw-toolbar-more">
       <DropdownMenu modal={false}>
         <DropdownMenuTrigger asChild><Button variant="outline" size="icon" aria-label="Page actions"><MoreHorizontal size={18}/></Button></DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-56">

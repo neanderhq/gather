@@ -66,13 +66,14 @@ test("rendered table of contents has accessible navigation, level indentation an
     assert.match(markup, /Untitled heading/);
     assert.equal((markup.match(/Same title/g) ?? []).length, 2);
     const outline = PageOutline({ headings, onJump });
-    const list = outline.props.children[1];
+    assert.ok(outline);
+    const list = outline.props.children.props.children[1];
     list.props.children[1].props.children.props.onClick();
     assert.equal(selected, "nested");
     const restored = renderToStaticMarkup(createElement(PageOutline, { headings: pageHeadings([heading("restored", "Restored section", 2)]), onJump }));
     assert.match(restored, /Restored section/);
     assert.doesNotMatch(restored, /Same title/);
-    assert.match(renderToStaticMarkup(createElement(PageOutline, { headings: [], onJump })), /Add headings/);
+    assert.equal(renderToStaticMarkup(createElement(PageOutline, { headings: [], onJump })), "");
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
 
