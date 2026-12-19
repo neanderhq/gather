@@ -44,18 +44,19 @@ test("the staging probe registers an owner without the seeded password and certi
     ["GET", origin + companyPath, session, Response.json({ invitations: [{ ...invitation, emailStatus: "queued" }] })],
     ["GET", mailbox + "/messages", null, Response.json({ "hydra:member": [{ id: "fixture-message", subject: "You are invited to Gather" }] })],
     ["GET", mailbox + "/messages/fixture-message", null, Response.json({
-      to: [{ address: inbox }], text: origin + "/invite#token=fixture",
+      id: "fixture-message", to: [{ address: inbox }], text: origin + "/invite#token=fixture",
     })],
     ["GET", origin + companyPath, session, Response.json({ invitations: [{ ...invitation, emailStatus: "accepted" }] })],
     ["POST", origin + "/api/auth/sign-out", session, Response.json({})],
   ] as const;
   let requestIndex = 0;
-  context.mock.method(globalThis, "fetch", async (url: URL, options: RequestInit) => {
+  context.mock.method(globalThis, "fetch", async (url: string | URL | Request, options?: RequestInit) => {
+    assert.ok(url instanceof URL && options);
     const expected = requests[requestIndex++];
     assert.ok(expected, "Unexpected request from certification");
     const [method, href, cookie, response] = expected;
     const headers = new Headers(options.headers);
-    assert.equal(options.method, method);
+    assert.equal(options.method ?? "GET", method);
     assert.equal(url.href, href);
     assert.equal(headers.get("cookie"), cookie);
     if (url.origin === origin) assert.equal(headers.get("origin"), origin);
