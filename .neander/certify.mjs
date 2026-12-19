@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
 import { setTimeout as pause } from 'node:timers/promises';
 
@@ -27,7 +28,7 @@ async function app(path, { status = 200, method = 'GET', body, headers = {}, ano
 
 function session(response) {
   const value = response.headers.getSetCookie().map(part => part.split(';', 1)[0]).join('; ');
-  assert.ok(value, 'Sign-in establishes a session');
+  assert.ok(value, 'Owner registration establishes a session');
   return value;
 }
 
@@ -59,12 +60,15 @@ const ready = await app('/ready');
 assert.equal(await ready.text(), '');
 assert.equal(ready.headers.has('set-cookie'), false);
 
-const password = process.env.NEANDER_CERTIFICATION_DEMO_PASSWORD;
-assert.ok(password, 'Require the disposable wiki admin credential');
+// Use a disposable workspace owner without reading the deployed runtime secret.
+const owner = {
+  email: `certify-${randomBytes(6).toString('hex')}@pages.test`,
+  name: 'Certification Owner',
+  password: randomBytes(24).toString('base64url'),
+  companyName: 'Certification Wiki',
+};
 await app('/api/me', { status: 401 });
-cookie = session(await app('/api/auth/sign-in/email', {
-  method: 'POST', body: { email: 'admin@pages.test', password },
-}));
+cookie = session(await app('/api/register', { method: 'POST', body: owner }));
 const actor = await (await app('/api/me')).json();
 const company = actor.companies.find(item => item.role === 'admin');
 assert.ok(actor.user.id && company?.companyId);
