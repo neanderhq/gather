@@ -48,7 +48,7 @@ test("each email retains its full plain-text copy and its HTML links escape the 
       assert.equal(payload.text, `${context}${textAction}: ${url}`);
       assert.ok(payload.html.includes(`href="${url.replaceAll("&", "&amp;")}"`));
       assert.ok(payload.html.includes(`>${label}</a>`));
-      assert.ok(payload.html.includes("Sent by Gather, your team wiki."));
+      assert.ok(payload.html.includes("Sent by Team Wiki, your team wiki."));
       assert.doesNotMatch(payload.html, /<em>|<strong>|<script/i);
       if (kind !== "password-reset") assert.ok(payload.html.includes("&lt;em&gt;星 &amp; &quot;Café&quot;&lt;/em&gt;"));
       if (kind === "mention" || kind === "review-reminder") assert.ok(payload.html.includes("&lt;strong&gt;手順 &amp; &quot;Ops&quot;&lt;/strong&gt;"));
