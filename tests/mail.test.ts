@@ -34,7 +34,7 @@ test("each email retains its full plain-text copy and its HTML links escape the 
   const pageTitle = '<strong>手順 & "Ops"</strong>';
   const cases = [
     { kind: "invitation", path: "/invite#token=fictional%2Bvalue", subject: `You’re invited to ${company}`, context: `You have been invited to ${company}.`, textAction: " Accept the invitation", label: "Accept invitation" },
-    { kind: "password-reset", path: "/reset-password#token=fictional%2Bvalue", subject: "Reset your Gather password", context: "Use this link to reset your password", textAction: "", label: "Reset password" },
+    { kind: "password-reset", path: "/reset-password#token=fictional%2Bvalue", subject: "Reset your Team Wiki password", context: "Use this link to reset your password", textAction: "", label: "Reset password" },
     { kind: "mention", path: "/p/page?company=fictional&from=notice", subject: `You were mentioned on ${pageTitle}`, context: `You were mentioned on “${pageTitle}” in ${company}.`, textAction: " View it here", label: "View page" },
     { kind: "review-reminder", path: "/p/page?company=fictional&from=notice", subject: `A page is due for review: ${pageTitle}`, context: `The page “${pageTitle}” in ${company} is due for review.`, textAction: " Open it here", label: "Open page for review" },
   ] as const;
