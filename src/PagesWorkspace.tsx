@@ -235,7 +235,7 @@ export function PagesWorkspace({ identity, path, navigate, logout }: { identity:
   const topbar = (crumbs: ReactNode, actions?: ReactNode) => <header data-ui="shell-header" className="pw-topbar">
     <button ref={menuButton} type="button" className="pw-menu-button" aria-label="Open navigation" aria-expanded={navOpen} aria-controls="pw-sidebar" onClick={() => setNavOpen(true)}><Menu size={18}/></button>
     <nav aria-label="Breadcrumb" className="pw-topbar-crumbs">
-      <a href="/" onClick={e => { e.preventDefault(); go("/"); }}>Team Wiki</a>
+      <a href="/" onClick={e => { e.preventDefault(); go("/"); }}>Neander Team Wiki</a>
       <span aria-hidden="true">/</span><span aria-current="page">{crumbs}</span>
     </nav>{actions && <div className="pw-topbar-actions">{actions}</div>}
     <DropdownMenu.Root>
@@ -268,7 +268,7 @@ export function PagesWorkspace({ identity, path, navigate, logout }: { identity:
     {navOpen && <button type="button" className="pw-scrim" aria-label="Close navigation" tabIndex={-1} onClick={() => { setNavOpen(false); menuButton.current?.focus(); }}/>}
     <aside data-ui="sidebar" data-compact={compact} id="pw-sidebar" ref={sidebar} className="pw-sidebar" aria-label="Workspace navigation" role={navOpen ? "dialog" : undefined} aria-modal={navOpen ? true : undefined}>
       <div className="pw-sidebar-top">
-        <div className="wiki-workspace-heading"><span className="pw-product"><span data-ui="brand-mark"><BookOpen /></span><span data-ui="brand-name">Team Wiki</span></span>
+        <div className="wiki-workspace-heading"><span className="pw-product"><span data-ui="brand-mark"><BookOpen /></span><span data-ui="brand-name">Neander Team Wiki</span></span>
           <button type="button" data-ui="rail-toggle" aria-expanded={!compact}
             aria-label={compact ? "Expand navigation" : "Collapse navigation"} onClick={() => setCompact(!compact)}>
             {compact ? <span data-ui="brand-mark"><BookOpen /><PanelLeftOpen /></span> : <PanelLeftClose size={16} />}

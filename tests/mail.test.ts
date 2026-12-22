@@ -34,7 +34,7 @@ test("each email retains its full plain-text copy and its HTML links escape the 
   const pageTitle = '<strong>手順 & "Ops"</strong>';
   const cases = [
     { kind: "invitation", path: "/invite#token=fictional%2Bvalue", subject: `You’re invited to ${company}`, context: `You have been invited to ${company}.`, textAction: " Accept the invitation", label: "Accept invitation" },
-    { kind: "password-reset", path: "/reset-password#token=fictional%2Bvalue", subject: "Reset your Team Wiki password", context: "Use this link to reset your password", textAction: "", label: "Reset password" },
+    { kind: "password-reset", path: "/reset-password#token=fictional%2Bvalue", subject: "Reset your Neander Team Wiki password", context: "Use this link to reset your password", textAction: "", label: "Reset password" },
     { kind: "mention", path: "/p/page?company=fictional&from=notice", subject: `You were mentioned on ${pageTitle}`, context: `You were mentioned on “${pageTitle}” in ${company}.`, textAction: " View it here", label: "View page" },
     { kind: "review-reminder", path: "/p/page?company=fictional&from=notice", subject: `A page is due for review: ${pageTitle}`, context: `The page “${pageTitle}” in ${company} is due for review.`, textAction: " Open it here", label: "Open page for review" },
   ] as const;
@@ -48,7 +48,7 @@ test("each email retains its full plain-text copy and its HTML links escape the 
       assert.equal(payload.text, `${context}${textAction}: ${url}`);
       assert.ok(payload.html.includes(`href="${url.replaceAll("&", "&amp;")}"`));
       assert.ok(payload.html.includes(`>${label}</a>`));
-      assert.ok(payload.html.includes("Sent by Team Wiki, your team wiki."));
+      assert.ok(payload.html.includes("Sent by Neander Team Wiki, your team wiki."));
       assert.doesNotMatch(payload.html, /<em>|<strong>|<script/i);
       if (kind !== "password-reset") assert.ok(payload.html.includes("&lt;em&gt;星 &amp; &quot;Café&quot;&lt;/em&gt;"));
       if (kind === "mention" || kind === "review-reminder") assert.ok(payload.html.includes("&lt;strong&gt;手順 &amp; &quot;Ops&quot;&lt;/strong&gt;"));

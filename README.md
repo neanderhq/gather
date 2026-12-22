@@ -1,14 +1,14 @@
-# Team Wiki
+# Neander Team Wiki
 
 An open-source team wiki inspired by Notion. Write rich pages, organize them in a
 page tree and team spaces, and keep your team's knowledge, discussion and review
 history together.
 
-Team Wiki is a [Neander](https://neander.ai) template application. Use its source to
+Neander Team Wiki is a [Neander](https://neander.ai) template application. Use its source to
 start your own project, customize it and deploy through ordinary Publish. It is
 MIT-licensed and independent of Notion.
 
-![Team Wiki document editor](.neander/screenshots/document.png)
+![Neander Team Wiki document editor](.neander/screenshots/document.png)
 
 ## What is included
 
