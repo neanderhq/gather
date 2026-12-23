@@ -5,7 +5,7 @@ title: Neander Team Wiki
 description: |
   **Give your team's knowledge a shared home.**
 
-  Team Wiki is a Notion-inspired team wiki with rich-text documents, nested pages, team spaces and role-based access. Write with headings, lists, tables, code and private attachments; organize information with tags, search and internal links.
+  Neander Team Wiki is a Notion-inspired team wiki with rich-text documents, nested pages, team spaces and role-based access. Write with headings, lists, tables, code and private attachments; organize information with tags, search and internal links.
 
   Discuss documents with page and inline comments, resolved mentions and in-app notifications. Review revision history, restore earlier content, export Markdown and publish explicit read-only snapshots. The template includes fictional teammates and useful starter documents, PostgreSQL migrations and generated demo credentials. Configured Neander managed email supplies invitations, recovery, mentions and review reminders.
 category: Knowledge & Wikis
@@ -18,7 +18,7 @@ features:
   - Search, tags, revision history and version restoration
   - Markdown import/export and read-only public snapshots
 included:
-  - Team Wiki document editor and team workspace
+  - Neander Team Wiki document editor and team workspace
   - PostgreSQL schema migrations and session authentication
   - Fictional teammates, handbook, meeting notes and project table
   - Local setup, security and email configuration guides
