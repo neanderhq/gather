@@ -1,4 +1,4 @@
-import { BlockNoteSchema, defaultBlockSpecs, type PartialBlock } from "@blocknote/core";
+import { BlockNoteSchema, defaultBlockSpecs, type BlockNoteEditor, type PartialBlock } from "@blocknote/core";
 import { CommentsExtension } from "@blocknote/core/comments";
 import { FloatingComposerController, FloatingThreadController, useCreateBlockNote } from "@blocknote/react";
 import { BlockNoteView } from "@blocknote/shadcn";
@@ -20,6 +20,100 @@ const schema = BlockNoteSchema.create({ blockSpecs: {
   table: defaultBlockSpecs.table, codeBlock: defaultBlockSpecs.codeBlock, image: defaultBlockSpecs.image, file: defaultBlockSpecs.file,
 } });
 type Partial = PartialBlock<typeof schema.blockSchema, typeof schema.inlineContentSchema, typeof schema.styleSchema>;
+type PageBlockNote = BlockNoteEditor<typeof schema.blockSchema, typeof schema.inlineContentSchema, typeof schema.styleSchema>;
+
+function readTableTsv(text: string) {
+  const input = text.replace(/\n$/, "");
+  if (!input.includes("\t")) return null;
+
+  // Spreadsheet exports quote cells that contain tabs, newlines, or quotes.
+  const field = /(?:"((?:[^"]|"")*)"|([^"\t\n][^\t\n]*|))(?=[\t\n]|$)/y;
+  const rows: string[][] = [];
+  let row: string[] = [];
+  while (field.lastIndex <= input.length) {
+    const match = field.exec(input);
+    if (!match) return null;
+    row.push(match[1] === undefined ? match[2] : match[1].replace(/""/g, '"'));
+    const delimiter = input[field.lastIndex++];
+    if (delimiter !== "\t") {
+      rows.push(row);
+      row = [];
+    }
+  }
+  const width = rows[0].length;
+  if (width < 2 || rows.some(row => row.length !== width)) return null;
+  const populatedColumns = rows[0].filter((_, column) => rows.some(row => row[column].trim()));
+  return populatedColumns.length > 1 ? rows : null;
+}
+
+function pasteTableTsv(editor: PageBlockNote, clipboard: DataTransfer, hint: (message: string) => void) {
+  if (clipboard.types.some(type => ["blocknote/html", "text/html", "text/markdown", "Files", "vscode-editor-data"].includes(type))) return false;
+  const { $from, $to } = editor.prosemirrorState.selection;
+  if ($from.parent.type.name !== "tableParagraph" || !$from.sameParent($to)) return false;
+
+  const text = clipboard.getData("text/plain").replace(/\r\n?/g, "\n");
+  const values = readTableTsv(text);
+  if (!values) {
+    if (!text.trimEnd().includes("\n")) return false;
+    editor.insertInlineContent(text, { updateSelection: true });
+    hint("To paste into multiple cells, copy a formatted table or tab-separated cells.");
+    return true;
+  }
+
+  const depth = $from.depth - 3;
+  const table = $from.node(depth);
+  const row = $from.index(depth);
+  const column = $from.index(depth + 1);
+  // Match the saved document's table limits. The native paste can grow the table.
+  if (row + values.length > 200 || column + values[0].length > 50 ||
+      values.some(row => row.some(value => value.length > 100_000))) {
+    hint("This paste exceeds the table limits. Copy a smaller range and try again.");
+    return true;
+  }
+
+  let hasMergedCells = false;
+  let hasContentInRange = false;
+  table.forEach((tableRow, _, r) => tableRow.forEach((cell, _, c) => {
+    hasMergedCells ||= cell.attrs.rowspan > 1 || cell.attrs.colspan > 1;
+    if (r >= row && r < row + values.length && c >= column && c < column + values[0].length) {
+      cell.forEach(paragraph => { hasContentInRange ||= paragraph.content.size > 0; });
+    }
+  }));
+  if (hasMergedCells) {
+    hint("Paste into a table without merged cells.");
+    return true;
+  }
+  if (hasContentInRange) {
+    hint("Choose an empty range to keep the existing table content.");
+    return true;
+  }
+
+  // Feed safe text through the same native table-paste path as formatted HTML.
+  // It expands the grid and applies a single undoable edit.
+  const html = document.createElement("table");
+  const body = html.createTBody();
+  values.forEach((valuesRow, r) => {
+    const htmlRow = body.insertRow();
+    const existingRow = table.maybeChild(row + r);
+    valuesRow.forEach((value, c) => {
+      const existing = existingRow?.maybeChild(column + c);
+      const headerSource = existingRow ? existing ?? existingRow.lastChild : table.lastChild?.maybeChild(column + c);
+      const cell = document.createElement(headerSource?.type.name === "tableHeader" ? "th" : "td");
+      const width = (existing ?? table.firstChild?.maybeChild(column + c))?.attrs.colwidth;
+      if (Array.isArray(width)) cell.setAttribute("colwidth", width.join(","));
+      const literal = document.createElement("span");
+      literal.style.whiteSpace = "pre-wrap";
+      value.split("\n").forEach((line, index) => {
+        if (index) literal.append(document.createElement("br"));
+        literal.append(line);
+      });
+      cell.append(literal);
+      htmlRow.append(cell);
+    });
+  });
+  editor.pasteHTML(html.outerHTML, true);
+  return true;
+}
 
 export default function PageEditor({ content, editable, label, onChange, comments, uploadFile, outline = false }: {
   content: Block[]; editable: boolean; label: string;
@@ -32,6 +126,7 @@ export default function PageEditor({ content, editable, label, onChange, comment
   const [ready, setReady] = useState(!comments), [error, setError] = useState(""), [attempt, setAttempt] = useState(0);
   const hydrating = useRef(false);
   const [headings, setHeadings] = useState(() => pageHeadings(content));
+  const [pasteHint, setPasteHint] = useState("");
   const pendingSelection = useRef<ReturnType<typeof captureCommentSelection> | null>(null);
   const root = useRef<HTMLDivElement>(null);
   const commentFloatingOptions = useMemo(() => ({ useDismissProps: {
@@ -42,6 +137,11 @@ export default function PageEditor({ content, editable, label, onChange, comment
   const store = useMemo(() => comments ? new ServerThreadStore(comments.api, comments.pageId, new CommentAuth(comments.userId, comments.canComment, comments.isAdmin)) : undefined, [comments?.api, comments?.pageId, comments?.userId]);
   if (store) (store.auth as CommentAuth).writable = !!comments?.canComment;
   const editor = useCreateBlockNote({ schema, domAttributes: { editor: { "aria-label": label } }, initialContent: content.length ? content as unknown as Partial[] : undefined, uploadFile: editable ? uploadFile : undefined,
+    pasteHandler: ({ editor, event, defaultPasteHandler }) => {
+      setPasteHint("");
+      if (event.clipboardData && pasteTableTsv(editor, event.clipboardData, setPasteHint)) return true;
+      return defaultPasteHandler();
+    },
     extensions: store ? [CommentsExtension({ threadStore: store, schema: commentSchema, resolveUsers: async ids => ids.map(id => ({ id, username: store.rows.flatMap(thread => thread.messages).find(message => message.authorId === id)?.authorName ?? "Teammate", avatarUrl: "" })) })] : [],
   }, [store]);
   if (store) {
@@ -88,7 +188,9 @@ export default function PageEditor({ content, editable, label, onChange, comment
     observer.observe(element, { childList: true, subtree: true });
     return () => observer.disconnect();
   }, []);
-  return <div ref={root} className="pw-editor" aria-label={label}>
+  return <div ref={root} className="pw-editor" aria-label={label}
+    onKeyDown={() => { if (pasteHint) setPasteHint(""); }}
+    onBlur={event => { if (pasteHint && !event.currentTarget.contains(event.relatedTarget)) setPasteHint(""); }}>
     {outline && <PageOutline headings={headings} onJump={id => {
       const target = Array.from(editor.domElement?.querySelectorAll<HTMLElement>("[data-id]") ?? []).find(element => element.dataset.id === id);
       if (!target) return;
@@ -97,6 +199,7 @@ export default function PageEditor({ content, editable, label, onChange, comment
       target.scrollIntoView({ block: "center", behavior: "smooth" });
     }}/>}
     {error && <div className="wiki-notice" role="alert">{error}{!ready && <Button variant="outline" size="sm" onClick={() => setAttempt(value => value + 1)}>Retry comments</Button>}</div>}
+    <div role="status" className={pasteHint ? "wiki-notice wiki-notice-success pw-table-paste-hint" : undefined}>{pasteHint}</div>
     <BlockNoteView editor={editor} editable={editable && ready} theme="light" formattingToolbar={false} linkToolbar={false} comments={false} onChange={() => { if (ready && !hydrating.current) { const document = documentWithAnchors(editor); if (outline) setHeadings(pageHeadings(document)); current.current.onChange?.(document); } }}>
       <PageEditorToolbars editable={editable && ready} canComment={!!comments?.canComment}/>
       {comments?.canComment && <><FloatingComposerController floatingUIOptions={commentFloatingOptions}/><FloatingThreadController floatingUIOptions={commentFloatingOptions}/></>}
