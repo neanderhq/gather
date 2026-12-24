@@ -7,9 +7,14 @@ import react from "@vitejs/plugin-react";
 import { createApp } from "../server/app.ts";
 import { openDatabase } from "../server/database.ts";
 import { memberships } from "../server/schema.ts";
-import type { Page, Response } from "playwright";
+import type { Page } from "playwright";
 
-for (const replyInput of ["keyboard", "touch"]) test(`mobile tables and native comment mentions (${replyInput} reply)`, { timeout: 120_000 }, async t => {
+async function withEditorBrowser(run: (fixture: {
+  app: ReturnType<typeof createApp>; store: Awaited<ReturnType<typeof openDatabase>>;
+  browser: any; context: any; primaryViewport: { width: number; height: number };
+  origin: string; userId: string; companyId: string; base: string;
+  request: (path: string, method?: string, data?: unknown) => Promise<any>;
+}) => Promise<void>) {
   const { chromium, devices } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_MODULE || "playwright");
   const primaryViewport = process.env.PAGES_TEST_DEVICE === "android" ? { width: 390, height: 844 } : { width: 1440, height: 900 };
   const store = await openDatabase("memory://");
@@ -52,6 +57,14 @@ for (const replyInput of ["keyboard", "touch"]) test(`mobile tables and native c
     await request("/api/register", "POST", { name: "Comment author", email: "inline@example.test", password: "A long unique browser test password 42!", companyName: "Comment workspace" });
     const identity = await request("/api/me"), companyId = identity.companies[0].companyId, userId = identity.user.id;
     const base = `/api/companies/${companyId}/pages`;
+    await run({ app, store, browser, context, primaryViewport, origin, userId, companyId, base, request });
+  } finally {
+    await browser?.close(); await server.close(); await store.close();
+  }
+}
+
+for (const replyInput of ["keyboard", "touch"]) test(`mobile tables and native comment mentions (${replyInput} reply)`, { timeout: 120_000 }, async () => {
+  await withEditorBrowser(async ({ app, store, browser, context, primaryViewport, origin, userId, companyId, base, request }) => {
     const { id: pageId } = await request(base, "POST", { title: "Onboarding Guide" });
     const teammate = await browser.newContext();
     const teammateRegistration = await teammate.request.post(`${origin}/api/register`, { headers: { origin }, data: { name: "QA Reviewer", email: "qa-reviewer@example.test", password: "A long unique browser test password 42!", companyName: "QA workspace" } });
@@ -293,18 +306,14 @@ for (const replyInput of ["keyboard", "touch"]) test(`mobile tables and native c
     assert.deepEqual(discardDialogs, ["Are you sure you want to discard this comment?"], "a real outside click still protects the draft");
     assert.equal(await protectedReply.innerText(), "Keep this unsaved reply");
     assert.deepEqual(failures, []);
-    if (replyInput === "keyboard") await t.test("table paste handles TSV, HTML and prose through undo and save/reload", async () => {
-      const { id } = await request(base, "POST", { title: "Clipboard examples" });
-      const clipboardPage: Page = await context.newPage();
-      try {
-        await verifyTablePaste(clipboardPage, origin, companyId, userId, id, request);
-      } finally {
-        await clipboardPage.close();
-      }
-    });
-  } finally {
-    await browser?.close(); await server.close(); await store.close();
-  }
+  });
+});
+
+test("table paste handles TSV, HTML and prose through undo and save/reload", { timeout: 60_000 }, async () => {
+  await withEditorBrowser(async ({ context, origin, companyId, userId, base, request }) => {
+    const { id } = await request(base, "POST", { title: "Clipboard examples" });
+    await verifyTablePaste(await context.newPage(), origin, companyId, userId, id, request);
+  });
 });
 
 async function verifyTablePaste(page: Page, origin: string, companyId: string, userId: string, pageId: string,
@@ -313,9 +322,13 @@ async function verifyTablePaste(page: Page, origin: string, companyId: string, u
   const initialGrid = Array.from({ length: 3 }, () => Array<string>(5).fill(""));
   initialGrid[2][4] = "Keep this cell";
   const tables = ["tsv", "html", "prose"].map(id => ({
-    id, type: "table", props: {}, content: { type: "tableContent", rows: initialGrid.map(row => ({
-      cells: row.map(text => ({ type: "tableCell", props: {}, content: text ? [{ type: "text", text, styles: {} }] : [] })),
-    })) },
+    id, type: "table", props: {}, content: {
+      type: "tableContent",
+      ...(id === "tsv" ? { headerRows: 1, columnWidths: [154, null, null, null, null] } : {}),
+      rows: initialGrid.map(row => ({
+        cells: row.map(text => ({ type: "tableCell", props: {}, content: text ? [{ type: "text", text, styles: {} }] : [] })),
+      })),
+    },
   }));
   await request(endpoint, "PUT", { baseRevision: 1, content: tables });
   await page.goto(`${origin}/tests/fixtures/editor.html?company=${companyId}&page=${pageId}&user=${userId}&admin=1`);
@@ -323,7 +336,7 @@ async function verifyTablePaste(page: Page, origin: string, companyId: string, u
   const table = (index: number) => editor.locator(".tableWrapper table").nth(index);
   const grid = (index: number) => table(index).locator("tr").evaluateAll(rows =>
     rows.map(row => Array.from(row.querySelectorAll("td, th"), cell => (cell as HTMLElement).innerText.trim())));
-  const waitForSave = () => page.waitForResponse((response: Response) =>
+  const waitForSave = () => page.waitForResponse(response =>
     response.request().method() === "PUT" && new URL(response.url()).pathname === endpoint && response.ok());
   const withSave = async (edit: () => Promise<unknown>) => {
     const saved = waitForSave();
@@ -348,7 +361,8 @@ async function verifyTablePaste(page: Page, origin: string, companyId: string, u
   const tsvMatrix = matrix.map(row => [...row]);
   tsvMatrix[0][0] = '<Name & "role">';
   tsvMatrix[1][0] = "Person 1\nSecond line";
-  const tsv = tsvMatrix.map(row => row.map(cell => /["\n]/.test(cell) ? `"${cell.replace(/"/g, '""')}"` : cell).join("\t")).join("\r\n") + "\r\n";
+  tsvMatrix[2][0] = "Person 2\tWeekend";
+  const tsv = tsvMatrix.map(row => row.map(cell => /["\n\t]/.test(cell) ? `"${cell.replace(/"/g, '""')}"` : cell).join("\t")).join("\r\n") + "\r\n";
   const html = '<table><tbody>' + matrix.map((row, rowIndex) => '<tr>' +
     row.map((cell, column) => '<td>' + (rowIndex === 0 && column === 0 ? `<strong>${cell}</strong>` : cell) + '</td>').join('') +
     '</tr>').join('') + '</tbody></table>';
@@ -356,20 +370,22 @@ async function verifyTablePaste(page: Page, origin: string, companyId: string, u
 
   await withSave(() => paste(0, tsv));
   assert.deepEqual(await grid(0), expectedGrid(tsvMatrix), "TSV creates cells and preserves the existing fifth column");
+  assert.equal(await table(0).locator("tr").first().locator("th").count(), 5, "TSV preserves the header row");
+  assert.match(await table(0).locator("col").first().getAttribute("style") ?? "", /154px/, "TSV preserves the column width");
   await withSave(() => page.keyboard.press("Control+z"));
   assert.deepEqual(await grid(0), initialGrid, "one undo restores the original table");
   await withSave(() => page.keyboard.press("Control+Shift+z"));
   assert.deepEqual(await grid(0), expectedGrid(tsvMatrix));
 
-  await paste(0, "Other\tValues\nMore\tData", undefined, 2, 3);
-  await page.getByRole("status").filter({ hasText: "Paste into empty, unmerged cells" }).waitFor();
+  await paste(0, "Other\tValues\nMore\tData\nNext\tRow", undefined, 0, 4);
+  await page.getByRole("status").filter({ hasText: "Choose an empty range" }).waitFor();
   assert.deepEqual(await grid(0), expectedGrid(tsvMatrix), "a paste that overlaps existing cells leaves the grid intact");
 
   await withSave(() => paste(1, "Plain fallback", html));
   assert.deepEqual(await grid(1), expectedGrid(matrix), "formatted HTML still uses native table paste");
   assert.equal(await table(1).locator("strong").innerText(), "Name");
 
-  const prose = "An ordinary first line\nAn ordinary second line";
+  const prose = "An ordinary *first* line\n\nAn ordinary second line";
   await withSave(() => paste(2, prose));
   await page.getByRole("status").filter({ hasText: "copy a formatted table" }).waitFor();
   const proseGrid = initialGrid.map(row => [...row]);
@@ -379,6 +395,8 @@ async function verifyTablePaste(page: Page, origin: string, companyId: string, u
   await page.reload();
   await editor.waitFor();
   assert.deepEqual(await grid(0), expectedGrid(tsvMatrix));
+  assert.equal(await table(0).locator("tr").first().locator("th").count(), 5);
+  assert.match(await table(0).locator("col").first().getAttribute("style") ?? "", /154px/);
   assert.deepEqual(await grid(1), expectedGrid(matrix));
   assert.equal(await table(1).locator("strong").innerText(), "Name");
   assert.deepEqual(await grid(2), proseGrid);

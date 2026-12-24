@@ -22,7 +22,7 @@ type Partial = PartialBlock<typeof schema.blockSchema, typeof schema.inlineConte
 type PageBlockNote = BlockNoteEditor<typeof schema.blockSchema, typeof schema.inlineContentSchema, typeof schema.styleSchema>;
 
 function readTableTsv(text: string) {
-  const input = text.replace(/\r\n?/g, "\n").replace(/\n$/, "");
+  const input = text.replace(/\n$/, "");
   if (!input.includes("\t")) return null;
 
   // Spreadsheet exports quote cells that contain tabs, newlines, or quotes.
@@ -40,19 +40,22 @@ function readTableTsv(text: string) {
     }
   }
   const width = rows[0].length;
-  return width > 1 && rows.every(row => row.length === width) && rows.some(row => row.some(Boolean)) ? rows : null;
+  const hasDataAcrossColumns = rows.some(row => row.filter(value => value.trim()).length > 1);
+  return width > 1 && hasDataAcrossColumns && rows.every(row => row.length === width) ? rows : null;
 }
 
 function pasteTableTsv(editor: PageBlockNote, clipboard: DataTransfer, hint: (message: string) => void) {
-  if (clipboard.types.some(type => type !== "text/plain")) return false;
+  if (clipboard.types.some(type => ["blocknote/html", "text/html", "text/markdown", "Files", "vscode-editor-data"].includes(type))) return false;
   const { $from, $to } = editor.prosemirrorState.selection;
   if ($from.parent.type.name !== "tableParagraph" || !$from.sameParent($to)) return false;
 
-  const text = clipboard.getData("text/plain");
+  const text = clipboard.getData("text/plain").replace(/\r\n?/g, "\n");
   const values = readTableTsv(text);
   if (!values) {
-    if (/\r?\n\s*\S|\r\s*\S/.test(text)) hint("To paste into multiple cells, copy a formatted table or tab-separated cells.");
-    return false;
+    if (!text.trimEnd().includes("\n")) return false;
+    editor.insertInlineContent(text, { updateSelection: true });
+    hint("To paste into multiple cells, copy a formatted table or tab-separated cells.");
+    return true;
   }
 
   const depth = $from.depth - 3;
@@ -71,11 +74,15 @@ function pasteTableTsv(editor: PageBlockNote, clipboard: DataTransfer, hint: (me
   table.forEach((tableRow, _, r) => tableRow.forEach((cell, _, c) => {
     hasMergedCells ||= cell.attrs.rowspan > 1 || cell.attrs.colspan > 1;
     if (r >= row && r < row + values.length && c >= column && c < column + values[0].length) {
-      hasContentInRange ||= (cell.firstChild?.content.size ?? 0) > 0;
+      cell.forEach(paragraph => { hasContentInRange ||= paragraph.content.size > 0; });
     }
   }));
-  if (hasMergedCells || hasContentInRange) {
-    hint("Paste into empty, unmerged cells to keep the existing table content.");
+  if (hasMergedCells) {
+    hint("Paste into a table without merged cells.");
+    return true;
+  }
+  if (hasContentInRange) {
+    hint("Choose an empty range to keep the existing table content.");
     return true;
   }
 
@@ -83,17 +90,25 @@ function pasteTableTsv(editor: PageBlockNote, clipboard: DataTransfer, hint: (me
   // It expands the grid and applies a single undoable edit.
   const html = document.createElement("table");
   const body = html.createTBody();
-  for (const valuesRow of values) {
+  values.forEach((valuesRow, r) => {
     const htmlRow = body.insertRow();
-    for (const value of valuesRow) {
-      const cell = htmlRow.insertCell();
-      cell.style.whiteSpace = "pre-wrap";
+    const existingRow = table.maybeChild(row + r);
+    valuesRow.forEach((value, c) => {
+      const existing = existingRow?.maybeChild(column + c);
+      const headerSource = existingRow ? existing ?? existingRow.lastChild : table.lastChild?.maybeChild(column + c);
+      const cell = document.createElement(headerSource?.type.name === "tableHeader" ? "th" : "td");
+      const width = (existing ?? table.firstChild?.maybeChild(column + c))?.attrs.colwidth;
+      if (Array.isArray(width)) cell.setAttribute("colwidth", width.join(","));
+      const literal = document.createElement("span");
+      literal.style.whiteSpace = "pre-wrap";
       value.split("\n").forEach((line, index) => {
-        if (index) cell.append(document.createElement("br"));
-        cell.append(line);
+        if (index) literal.append(document.createElement("br"));
+        literal.append(line);
       });
-    }
-  }
+      cell.append(literal);
+      htmlRow.append(cell);
+    });
+  });
   editor.pasteHTML(html.outerHTML, true);
   return true;
 }
@@ -182,7 +197,7 @@ export default function PageEditor({ content, editable, label, onChange, comment
       target.scrollIntoView({ block: "center", behavior: "smooth" });
     }}/>}
     {error && <div className="wiki-notice" role="alert">{error}{!ready && <Button variant="outline" size="sm" onClick={() => setAttempt(value => value + 1)}>Retry comments</Button>}</div>}
-    <div role="status">{pasteHint && <span className="wiki-notice wiki-notice-success pw-table-paste-hint">{pasteHint}</span>}</div>
+    <div role="status" className={pasteHint ? "wiki-notice wiki-notice-success pw-table-paste-hint" : undefined}>{pasteHint}</div>
     <BlockNoteView editor={editor} editable={editable && ready} theme="light" formattingToolbar={false} comments={false} onChange={() => { if (ready && !hydrating.current) { const document = documentWithAnchors(editor); if (outline) setHeadings(pageHeadings(document)); current.current.onChange?.(document); } }}>
       {(editable || comments?.canComment) && <FormattingToolbarController formattingToolbar={() => <FormattingToolbar>{editable ? getFormattingToolbarItems().filter(item => comments?.canComment || item.key !== "addCommentButton") : <AddCommentButton/>}</FormattingToolbar>}/>}
       {comments?.canComment && <><FloatingComposerController floatingUIOptions={commentFloatingOptions}/><FloatingThreadController floatingUIOptions={commentFloatingOptions}/></>}
