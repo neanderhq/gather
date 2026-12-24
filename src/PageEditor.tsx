@@ -40,8 +40,9 @@ function readTableTsv(text: string) {
     }
   }
   const width = rows[0].length;
-  const hasDataAcrossColumns = rows.some(row => row.filter(value => value.trim()).length > 1);
-  return width > 1 && hasDataAcrossColumns && rows.every(row => row.length === width) ? rows : null;
+  if (width < 2 || rows.some(row => row.length !== width)) return null;
+  const populatedColumns = rows[0].filter((_, column) => rows.some(row => row[column].trim()));
+  return populatedColumns.length > 1 ? rows : null;
 }
 
 function pasteTableTsv(editor: PageBlockNote, clipboard: DataTransfer, hint: (message: string) => void) {

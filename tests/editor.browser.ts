@@ -321,7 +321,7 @@ async function verifyTablePaste(page: Page, origin: string, companyId: string, u
   const endpoint = `/api/companies/${companyId}/pages/${pageId}/content`;
   const initialGrid = Array.from({ length: 3 }, () => Array<string>(5).fill(""));
   initialGrid[2][4] = "Keep this cell";
-  const tables = ["tsv", "html", "prose"].map(id => ({
+  const tables = ["tsv", "html", "prose", "sparse"].map(id => ({
     id, type: "table", props: {}, content: {
       type: "tableContent",
       ...(id === "tsv" ? { headerRows: 1, columnWidths: [154, null, null, null, null] } : {}),
@@ -392,6 +392,13 @@ async function verifyTablePaste(page: Page, origin: string, companyId: string, u
   proseGrid[0][0] = prose;
   assert.deepEqual(await grid(2), proseGrid, "ordinary multiline text stays in one cell");
 
+  const sparseGrid = initialGrid.map(row => [...row]);
+  sparseGrid[1][2] = "First";
+  sparseGrid[2][3] = "Second";
+  await withSave(() => paste(3, "First\t\r\n\tSecond", undefined, 1, 2));
+  assert.deepEqual(await grid(3), sparseGrid, "sparse TSV preserves the diagonal, blank cells, and adjacent content");
+  assert.equal(await page.getByRole("status").filter({ hasText: "copy a formatted table" }).count(), 0);
+
   await page.reload();
   await editor.waitFor();
   assert.deepEqual(await grid(0), expectedGrid(tsvMatrix));
@@ -400,6 +407,7 @@ async function verifyTablePaste(page: Page, origin: string, companyId: string, u
   assert.deepEqual(await grid(1), expectedGrid(matrix));
   assert.equal(await table(1).locator("strong").innerText(), "Name");
   assert.deepEqual(await grid(2), proseGrid);
+  assert.deepEqual(await grid(3), sparseGrid);
 }
 
 test("the Notion editor frames pasted embeds only after resolver approval", { timeout: 30_000 }, async () => {
