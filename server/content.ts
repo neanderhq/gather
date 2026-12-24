@@ -1,6 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { fail } from "./http.ts";
 import { blockTexts } from "./anchors.ts";
+import { safeLink } from "./link-url.ts";
+
+export { safeLink } from "./link-url.ts";
 
 // Server-side allowlist for BlockNote document JSON. Anything not listed here is dropped; structural abuse
 // (too large, too deep, too many blocks) is rejected with 400 so nothing unexpected is ever stored.
@@ -21,14 +24,6 @@ const color = (value: unknown) => typeof value === "string" && colors.has(value)
 export function tableCellContent(cell: unknown): unknown {
   if (Array.isArray(cell)) return cell;
   return isObject(cell) ? cell.content : undefined;
-}
-
-export function safeLink(value: unknown) {
-  if (typeof value !== "string" || value.length > 2_048) return undefined;
-  const href = value.trim();
-  if (href.startsWith("/") && !href.startsWith("//") && !href.includes("\\")) return href;
-  try { return ["http:", "https:", "mailto:"].includes(new URL(href).protocol) ? href : undefined; }
-  catch { return undefined; }
 }
 
 export function safeMediaUrl(value: unknown) {

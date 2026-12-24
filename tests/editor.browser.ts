@@ -8,7 +8,7 @@ import { createApp } from "../server/app.ts";
 import { openDatabase } from "../server/database.ts";
 import { memberships } from "../server/schema.ts";
 
-for (const replyInput of ["keyboard", "touch"]) test(`mobile tables and native comment mentions (${replyInput} reply)`, { timeout: 120_000 }, async () => {
+for (const replyInput of ["keyboard", "touch"]) test(`mobile tables and native comment mentions (${replyInput} reply)`, { timeout: 120_000 }, async testContext => {
   const { chromium, devices } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_MODULE || "playwright");
   const primaryViewport = process.env.PAGES_TEST_DEVICE === "android" ? { width: 390, height: 844 } : { width: 1440, height: 900 };
   const store = await openDatabase("memory://");
@@ -292,6 +292,91 @@ for (const replyInput of ["keyboard", "touch"]) test(`mobile tables and native c
     assert.deepEqual(discardDialogs, ["Are you sure you want to discard this comment?"], "a real outside click still protects the draft");
     assert.equal(await protectedReply.innerText(), "Keep this unsaved reply");
     assert.deepEqual(failures, []);
+
+    if (replyInput === "keyboard" && process.env.PAGES_TEST_DEVICE !== "android") {
+      await testContext.test("selected page links survive validation and save failures, reload, and navigation", async () => {
+        const { id: sourceId } = await request(base, "POST", { title: "Fictional directory" });
+        const { id: destinationId } = await request(base, "POST", { title: "Fictional handbook" });
+        const sourcePath = `${base}/${sourceId}`;
+        const destinationPath = `/p/${destinationId}`;
+        const destinationUrl = origin + destinationPath;
+        const paragraphLabel = "Read the handbook", cellLabel = "Open team handbook";
+        const inline = (text: string) => [{ type: "text", text, styles: {} }];
+        await request(`${sourcePath}/content`, "PUT", { baseRevision: 1, content: [
+          { id: "directory", type: "paragraph", content: inline(`${paragraphLabel} before Friday.`) },
+          { id: "resources", type: "table", content: { type: "tableContent", rows: [
+            { cells: [cellLabel, "Notes"].map(text => ({ type: "tableCell", props: {}, content: inline(text) })) },
+          ] } },
+        ] });
+        await request(`${base}/${destinationId}/grants`, "PUT", { inherits: false, grants: [
+          { principalType: "user", principalId: userId, role: "editor" },
+        ] });
+        const linkPage = await context.newPage();
+        await linkPage.goto(`${origin}/p/${sourceId}`);
+        const dialog = linkPage.getByRole("dialog");
+        const field = dialog.getByRole("textbox", { name: "Link URL" });
+        const apply = dialog.getByRole("button", { name: "Apply link" });
+        const paragraph = linkPage.locator(".bn-editor p").getByRole("link", { name: paragraphLabel, exact: true });
+        const tableLink = linkPage.locator(".bn-editor td").getByRole("link", { name: cellLabel, exact: true });
+        const saved = linkPage.getByRole("status").filter({ hasText: /^Saved$/ });
+
+        await select(paragraphLabel, 0, linkPage);
+        await linkPage.getByRole("button", { name: "Create link", exact: true }).click();
+        await field.fill("https://");
+        await apply.click();
+        await dialog.getByRole("alert").waitFor();
+        assert.equal(await paragraph.count(), 0);
+        assert.equal((await request(sourcePath)).page.revision, 2);
+
+        await linkPage.route(`**${sourcePath}/content`, (route: import("playwright").Route) =>
+          route.fulfill({ status: 503, json: { message: "Fictional save interruption." } }), { times: 1 });
+        await field.fill(`  ${destinationUrl}  `);
+        await field.press("Enter");
+        await linkPage.getByRole("alert").filter({ hasText: "Fictional save interruption." }).waitFor();
+        assert.equal(await linkPage.evaluate(() => window.getSelection()?.toString()), paragraphLabel);
+        assert.equal(await paragraph.getAttribute("href"), destinationUrl);
+        await linkPage.getByRole("button", { name: "Retry", exact: true }).click();
+        await saved.waitFor();
+
+        await select(cellLabel, 0, linkPage);
+        await linkPage.keyboard.press("Control+k");
+        await field.fill(destinationPath);
+        await apply.click();
+        await tableLink.waitFor();
+        await saved.waitFor();
+        await linkPage.reload();
+        assert.equal(await paragraph.getAttribute("href"), destinationUrl);
+        assert.equal(await tableLink.getAttribute("href"), destinationPath);
+        for (const link of [paragraph, tableLink]) {
+          const opening = linkPage.waitForEvent("popup");
+          await link.click({ modifiers: ["Control"] });
+          const destination = await opening;
+          await destination.waitForURL(destinationUrl);
+          await destination.getByRole("textbox", { name: "Page title", exact: true }).waitFor();
+          assert.equal(await destination.getByRole("textbox", { name: "Page title", exact: true }).inputValue(), "Fictional handbook");
+          await destination.close();
+        }
+        const inaccessible = await teammate.request.get(`${origin}${base}/${destinationId}`);
+        assert.equal(inaccessible.status(), 404);
+
+        await paragraph.hover();
+        await linkPage.getByRole("button", { name: "Edit link", exact: true }).click();
+        await field.fill(destinationPath);
+        await apply.click();
+        await linkPage.waitForFunction(path => Array.from(document.querySelectorAll(".bn-editor p a")).some(link => link.getAttribute("href") === path), destinationPath);
+        await linkPage.keyboard.press("Control+z");
+        await linkPage.waitForFunction(href => Array.from(document.querySelectorAll(".bn-editor p a")).some(link => link.getAttribute("href") === href), destinationUrl);
+        await tableLink.hover();
+        await linkPage.getByRole("button", { name: "Remove link", exact: true }).click();
+        await tableLink.waitFor({ state: "detached" });
+        await saved.waitFor();
+        await linkPage.reload();
+        assert.equal(await paragraph.getAttribute("href"), destinationUrl);
+        assert.equal(await tableLink.count(), 0);
+        assert.equal(await linkPage.locator(".bn-editor td").getByText(cellLabel, { exact: true }).textContent(), cellLabel);
+        await linkPage.close();
+      });
+    }
   } finally {
     await browser?.close(); await server.close(); await store.close();
   }
