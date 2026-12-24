@@ -8,7 +8,7 @@ import { createApp } from "../server/app.ts";
 import { openDatabase } from "../server/database.ts";
 import { memberships } from "../server/schema.ts";
 
-for (const replyInput of ["keyboard", "touch"]) test(`mobile tables and native comment mentions (${replyInput} reply)`, { timeout: 120_000 }, async () => {
+for (const replyInput of ["keyboard", "touch"]) test(`mobile tables and native comment mentions (${replyInput} reply)`, { timeout: 120_000 }, async testContext => {
   const { chromium, devices } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_MODULE || "playwright");
   const primaryViewport = process.env.PAGES_TEST_DEVICE === "android" ? { width: 390, height: 844 } : { width: 1440, height: 900 };
   const store = await openDatabase("memory://");
@@ -308,6 +308,21 @@ for (const replyInput of ["keyboard", "touch"]) test(`mobile tables and native c
     assert.deepEqual(discardDialogs, ["Are you sure you want to discard this comment?"], "a real outside click still protects the draft");
     assert.equal(await protectedReply.innerText(), "Keep this unsaved reply");
     assert.deepEqual(failures, []);
+
+    if (replyInput === "keyboard" && process.env.PAGES_TEST_DEVICE !== "android") {
+      await testContext.test("selected page links survive validation and save failures, reload, and navigation", async () => {
+        const { prepareLinkPages, verifyPageLinks } = await import(new URL("../.neander/certify-browser.mjs", import.meta.url).href);
+        const pages = await prepareLinkPages(request, base);
+        await request(`${base}/${pages.destinationId}/grants`, "PUT", { inherits: false, grants: [
+          { principalType: "user", principalId: userId, role: "editor" },
+        ] });
+        const linkPage = await context.newPage();
+        await verifyPageLinks(linkPage, { origin, ...pages }, (name: string, passed: boolean) => assert.ok(passed, name));
+        const inaccessible = await teammate.request.get(`${origin}${base}/${pages.destinationId}`);
+        assert.equal(inaccessible.status(), 404);
+        await linkPage.close();
+      });
+    }
   } finally {
     await browser?.close(); await server.close(); await store.close();
   }

@@ -18,6 +18,7 @@ test("the staging probe registers an owner and certifies backlinks and the invit
     NEANDER_CERTIFICATION_INBOX: inbox,
     NEANDER_CERTIFICATION_MAIL_TOKEN: "mail-fixture",
     NEANDER_CERTIFICATION_DEMO_PASSWORD: undefined,
+    NEANDER_CERTIFICATION_BROWSER_PROFILE: undefined,
   };
   for (const [key, value] of Object.entries(probeEnvironment)) {
     const previous = process.env[key];
