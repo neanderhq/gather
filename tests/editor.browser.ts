@@ -70,18 +70,23 @@ for (const replyInput of ["keyboard", "touch"]) test(`mobile tables and native c
       { id: "selected", type: "paragraph", content: [{ type: "text", text: sourceText, styles: {} }] },
       { id: "wide-table", type: "table", props: {}, content: { type: "tableContent", rows: tableRows } },
     ] });
-    const page = await context.newPage();
     if (replyInput === "keyboard") {
-      for (const reference of [pageId, slug]) {
-        const canonicalBacklinks = page.waitForResponse((response: { url(): string; ok(): boolean }) =>
-          response.url() === `${origin}${base}/${pageId}/backlinks` && response.ok());
-        await page.goto(`${origin}/p/${reference}?company=${companyId}#content`);
-        const title = page.getByRole("textbox", { name: "Page title", exact: true });
-        await title.waitFor();
-        assert.equal(await title.inputValue(), "Onboarding Guide");
-        await canonicalBacklinks;
+      const linkedPage = await context.newPage();
+      try {
+        for (const reference of [pageId, slug]) {
+          await Promise.all([
+            linkedPage.waitForResponse(`${origin}${base}/${pageId}/backlinks`).then(
+              (response: { ok(): boolean }) => assert.ok(response.ok(), "Backlinks load using the canonical page ID"),
+            ),
+            linkedPage.goto(`${origin}/p/${reference}?company=${companyId}#content`),
+          ]);
+          assert.equal(await linkedPage.getByRole("textbox", { name: "Page title", exact: true }).inputValue(), "Onboarding Guide");
+        }
+      } finally {
+        await linkedPage.close();
       }
     }
+    const page = await context.newPage();
     const togglePanel = async () => {
       const desktop = page.getByRole("button", { name: "Discussion & history", exact: true });
       if (await desktop.isVisible()) await desktop.click();
