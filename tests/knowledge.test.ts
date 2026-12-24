@@ -343,11 +343,16 @@ test("knowledge: search, tags, links, templates and review follow page permissio
       assert.deepEqual(await localBacklinks(), []);
       assert.deepEqual(await otherBacklinks(), []);
 
+      await save(alice, source, [linkTo(origin + href(a.companyId))]);
+      assert.deepEqual(await localBacklinks(), [source]);
       await save(alice, source, [linkTo(origin + href(a.companyId)), linkTo(href(a.companyId))]);
       assert.deepEqual(await localBacklinks(), [source]);
       assert.deepEqual(await otherBacklinks(), []);
 
       ok(await alice(`${api}/pages/${source}/revisions/${crossWorkspace}/restore`, "POST"));
+      assert.deepEqual(await localBacklinks(), []);
+      // Simulate a stale row from an index that ignored the workspace selector.
+      await store.db.insert(schema.pageLinks).values({ companyId: a.companyId, sourceId: source, targetId: opsPage });
       await rebuildLinks(store.db, origin);
       assert.deepEqual(await localBacklinks(), []);
       assert.deepEqual(await otherBacklinks(), []);
