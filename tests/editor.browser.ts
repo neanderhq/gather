@@ -7,8 +7,9 @@ import react from "@vitejs/plugin-react";
 import { createApp } from "../server/app.ts";
 import { openDatabase } from "../server/database.ts";
 import { memberships } from "../server/schema.ts";
+import type { Page, Response } from "playwright";
 
-for (const replyInput of ["keyboard", "touch"]) test(`mobile tables and native comment mentions (${replyInput} reply)`, { timeout: 120_000 }, async () => {
+for (const replyInput of ["keyboard", "touch"]) test(`mobile tables and native comment mentions (${replyInput} reply)`, { timeout: 120_000 }, async t => {
   const { chromium, devices } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_MODULE || "playwright");
   const primaryViewport = process.env.PAGES_TEST_DEVICE === "android" ? { width: 390, height: 844 } : { width: 1440, height: 900 };
   const store = await openDatabase("memory://");
@@ -292,11 +293,96 @@ for (const replyInput of ["keyboard", "touch"]) test(`mobile tables and native c
     assert.deepEqual(discardDialogs, ["Are you sure you want to discard this comment?"], "a real outside click still protects the draft");
     assert.equal(await protectedReply.innerText(), "Keep this unsaved reply");
     assert.deepEqual(failures, []);
+    if (replyInput === "keyboard") await t.test("table paste handles TSV, HTML and prose through undo and save/reload", async () => {
+      const { id } = await request(base, "POST", { title: "Clipboard examples" });
+      const clipboardPage: Page = await context.newPage();
+      try {
+        await verifyTablePaste(clipboardPage, origin, companyId, userId, id, request);
+      } finally {
+        await clipboardPage.close();
+      }
+    });
   } finally {
     await browser?.close(); await server.close(); await store.close();
   }
 });
 
+async function verifyTablePaste(page: Page, origin: string, companyId: string, userId: string, pageId: string,
+  request: (path: string, method: string, data: unknown) => Promise<unknown>) {
+  const endpoint = `/api/companies/${companyId}/pages/${pageId}/content`;
+  const initialGrid = Array.from({ length: 3 }, () => Array<string>(5).fill(""));
+  initialGrid[2][4] = "Keep this cell";
+  const tables = ["tsv", "html", "prose"].map(id => ({
+    id, type: "table", props: {}, content: { type: "tableContent", rows: initialGrid.map(row => ({
+      cells: row.map(text => ({ type: "tableCell", props: {}, content: text ? [{ type: "text", text, styles: {} }] : [] })),
+    })) },
+  }));
+  await request(endpoint, "PUT", { baseRevision: 1, content: tables });
+  await page.goto(`${origin}/tests/fixtures/editor.html?company=${companyId}&page=${pageId}&user=${userId}&admin=1`);
+  const editor = page.locator(".tiptap[contenteditable=true]").first();
+  const table = (index: number) => editor.locator(".tableWrapper table").nth(index);
+  const grid = (index: number) => table(index).locator("tr").evaluateAll(rows =>
+    rows.map(row => Array.from(row.querySelectorAll("td, th"), cell => (cell as HTMLElement).innerText.trim())));
+  const waitForSave = () => page.waitForResponse((response: Response) =>
+    response.request().method() === "PUT" && new URL(response.url()).pathname === endpoint && response.ok());
+  const withSave = async (edit: () => Promise<unknown>) => {
+    const saved = waitForSave();
+    await edit();
+    await saved;
+    await page.locator(".pw-save-saved").waitFor();
+  };
+  const paste = async (index: number, plain: string, formatted?: string, row = 0, column = 0) => {
+    await table(index).locator("tr").nth(row).locator("td, th").nth(column).locator("p").click();
+    await editor.evaluate((element, data) => {
+      const clipboardData = new DataTransfer();
+      clipboardData.setData("text/plain", data.plain);
+      if (data.formatted) clipboardData.setData("text/html", data.formatted);
+      element.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+    }, { plain, formatted });
+  };
+  const matrix = [
+    ["Name", "Role", "Team", "Shift"],
+    ...Array.from({ length: 6 }, (_, row) => [`Person ${row + 1}`, "Reviewer", "Docs", "Late"]),
+  ];
+  matrix[1][2] = "";
+  const tsvMatrix = matrix.map(row => [...row]);
+  tsvMatrix[0][0] = '<Name & "role">';
+  tsvMatrix[1][0] = "Person 1\nSecond line";
+  const tsv = tsvMatrix.map(row => row.map(cell => /["\n]/.test(cell) ? `"${cell.replace(/"/g, '""')}"` : cell).join("\t")).join("\r\n") + "\r\n";
+  const html = '<table><tbody>' + matrix.map((row, rowIndex) => '<tr>' +
+    row.map((cell, column) => '<td>' + (rowIndex === 0 && column === 0 ? `<strong>${cell}</strong>` : cell) + '</td>').join('') +
+    '</tr>').join('') + '</tbody></table>';
+  const expectedGrid = (values: string[][]) => values.map((row, index) => [...row, initialGrid[index]?.[4] ?? ""]);
+
+  await withSave(() => paste(0, tsv));
+  assert.deepEqual(await grid(0), expectedGrid(tsvMatrix), "TSV creates cells and preserves the existing fifth column");
+  await withSave(() => page.keyboard.press("Control+z"));
+  assert.deepEqual(await grid(0), initialGrid, "one undo restores the original table");
+  await withSave(() => page.keyboard.press("Control+Shift+z"));
+  assert.deepEqual(await grid(0), expectedGrid(tsvMatrix));
+
+  await paste(0, "Other\tValues\nMore\tData", undefined, 2, 3);
+  await page.getByRole("status").filter({ hasText: "Paste into empty, unmerged cells" }).waitFor();
+  assert.deepEqual(await grid(0), expectedGrid(tsvMatrix), "a paste that overlaps existing cells leaves the grid intact");
+
+  await withSave(() => paste(1, "Plain fallback", html));
+  assert.deepEqual(await grid(1), expectedGrid(matrix), "formatted HTML still uses native table paste");
+  assert.equal(await table(1).locator("strong").innerText(), "Name");
+
+  const prose = "An ordinary first line\nAn ordinary second line";
+  await withSave(() => paste(2, prose));
+  await page.getByRole("status").filter({ hasText: "copy a formatted table" }).waitFor();
+  const proseGrid = initialGrid.map(row => [...row]);
+  proseGrid[0][0] = prose;
+  assert.deepEqual(await grid(2), proseGrid, "ordinary multiline text stays in one cell");
+
+  await page.reload();
+  await editor.waitFor();
+  assert.deepEqual(await grid(0), expectedGrid(tsvMatrix));
+  assert.deepEqual(await grid(1), expectedGrid(matrix));
+  assert.equal(await table(1).locator("strong").innerText(), "Name");
+  assert.deepEqual(await grid(2), proseGrid);
+}
 
 test("the Notion editor frames pasted embeds only after resolver approval", { timeout: 30_000 }, async () => {
   const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_MODULE || "playwright") as typeof import("playwright");
