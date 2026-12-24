@@ -29,6 +29,18 @@ auth secret is then generated under ignored `.data/` if none was supplied. Keep
 this directory and console-mail output private. Tests use their own temporary
 databases and must never attach a real workspace database.
 
+## Rebuild backlinks
+
+To index links in pages saved before same-origin URLs were supported, run
+`node --env-file-if-exists=.env.local server/rebuild-backlinks.ts` with
+`APP_URL` set to the application's public origin. For PostgreSQL, use the
+already migrated app database and set `NODE_ENV=production`. In the published
+image, run `sh .neander/entrypoint.sh server/rebuild-backlinks.ts` with the
+normal runtime bindings.
+
+The command can be repeated and only replaces derived backlink rows. It leaves
+page content, revisions and permissions intact.
+
 With no mail provider, local development prints links to the server terminal.
 Production delivery uses [the managed email binding](MANAGED_EMAIL.md). A missing binding makes production mail unavailable. Development console links stay local.
 

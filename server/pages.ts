@@ -173,7 +173,7 @@ async function inheritedAccess(db: Db, companyId: string, userId: string, page: 
   return { source: space ? `Team space: ${space.name}` : "Workspace", grants: entriesVisible ? entries : [], entriesVisible, workspaceAccess: entries.length === 0 };
 }
 
-type Context = { db: Database; uploadDir: string; databaseUploads: boolean; request: Request; method: string; companyId: string; userId: string; admin: boolean; parts: string[] };
+type Context = { db: Database; origin: string; uploadDir: string; databaseUploads: boolean; request: Request; method: string; companyId: string; userId: string; admin: boolean; parts: string[] };
 
 export function createPageRoutes(db: Database, uploadDir: string, mail: MailProvider, origin: string, databaseUploads = false) {
   return async function route(request: Request, method: string, companyId: string, resource: string, userId: string): Promise<Response | null> {
@@ -184,7 +184,7 @@ export function createPageRoutes(db: Database, uploadDir: string, mail: MailProv
     const [membership] = await db.select({ role: memberships.role }).from(memberships)
       .where(and(eq(memberships.companyId, companyId), eq(memberships.userId, userId), eq(memberships.status, "active")));
     if (!membership) return notFound(head === "attachments" ? "File" : head === "spaces" ? "Space" : "Page");
-    const context: Context = { db, uploadDir, databaseUploads, request, method, companyId, userId, admin: membership.role === "admin", parts };
+    const context: Context = { db, origin, uploadDir, databaseUploads, request, method, companyId, userId, admin: membership.role === "admin", parts };
     if (isSpaceGrants) return spaceGrants(context);
     if (head === "favorites") return favorites(context);
     if (head === "recent" && parts.length === 1 && method === "GET") return recent(context);
@@ -220,7 +220,7 @@ async function pageRoute(context: Context): Promise<Response> {
   if (action === "content" && parts.length === 3 && method === "PUT") return save(context, pageId);
   if (action === "revisions" && parts.length === 3 && method === "GET") return history(context, pageId);
   if (action === "revisions" && parts.length === 4 && method === "GET") return revision(context, pageId, extra);
-  if (action === "revisions" && parts.length === 5 && parts[4] === "restore" && method === "POST") return restoreRevision(context, pageId, extra);
+  if (action === "revisions" && parts.length === 5 && parts[4] === "restore" && method === "POST") return restoreRevision(context, pageId, extra, context.origin);
   if (action === "comments") return commentRoute(context, pageId);
   if (action === "activity" && parts.length === 3 && method === "GET") return activityRoute(context, pageId);
   if (action === "tags" && parts.length === 3) return pageTagsRoute(context, pageId);
@@ -288,7 +288,7 @@ async function tree({ db, companyId, userId }: Context) {
   return json({ pages: visible });
 }
 
-async function create({ db, request, companyId, userId }: Context) {
+async function create({ db, origin, request, companyId, userId }: Context) {
   const body = await bodyOf(request);
   // Optional built-in template: fills the content (sanitized like a save) and the title when none is given.
   const template = body.templateId === undefined || body.templateId === null ? undefined : templateById(body.templateId) ?? fail(400, "Unknown template.");
@@ -304,7 +304,7 @@ async function create({ db, request, companyId, userId }: Context) {
     const slug = newSlug(title);
     await tx.insert(pages).values({ id, companyId, spaceId, parentId, ownerId: userId, title, slug, position: await nextPosition(tx, companyId, parentId, spaceId), content, revision: 1, searchText: searchTextOf(content) });
     await tx.insert(pageRevisions).values({ companyId, pageId: id, revision: 1, content, authorId: userId });
-    await syncLinks(tx, companyId, id, content);
+    await syncLinks(tx, companyId, id, content, origin);
     await audit(tx, companyId, userId, "page.created", id);
     await recordActivity(tx, companyId, id, userId, "created");
     return { id, slug };
@@ -322,7 +322,7 @@ function importPath(value: unknown) {
   return { normalized: parts.join("/"), parts };
 }
 
-async function importMarkdown({ db, request, companyId, userId }: Context) {
+async function importMarkdown({ db, origin, request, companyId, userId }: Context) {
   const body = await bodyOf(request, maxMarkdownImportBytes);
   if (typeof body.spaceId !== "string" && body.spaceId !== null) fail(400, "spaceId must identify a space or be null.");
   const spaceId = optionalId(body.spaceId, "spaceId");
@@ -364,7 +364,7 @@ async function importMarkdown({ db, request, companyId, userId }: Context) {
       const position = await nextPosition(tx, companyId, parentId, spaceId);
       await tx.insert(pages).values({ id, companyId, spaceId, parentId, ownerId: userId, title, slug: newSlug(title), position, content: safeContent, revision: 1, searchText: searchTextOf(safeContent) });
       await tx.insert(pageRevisions).values({ companyId, pageId: id, revision: 1, content: safeContent, authorId: userId });
-      await syncLinks(tx, companyId, id, safeContent);
+      await syncLinks(tx, companyId, id, safeContent, origin);
       await audit(tx, companyId, userId, "page.created", id);
       await recordActivity(tx, companyId, id, userId, "created");
       result.push({ id, title, path });
@@ -543,7 +543,7 @@ async function rename({ db, request, companyId, userId }: Context, pageId: strin
 
 // Autosave. A stale baseRevision never overwrites: the caller gets 409 with the server's version and their own
 // (cleaned) version so the editor can show both. Every accepted save becomes a new history revision.
-async function save({ db, request, companyId, userId }: Context, pageId: string) {
+async function save({ db, origin, request, companyId, userId }: Context, pageId: string) {
   const body = await bodyOf(request, maxContentBytes + 16_384);
   const baseRevision = body.baseRevision;
   if (!Number.isInteger(baseRevision)) fail(400, "baseRevision is required.");
@@ -562,7 +562,7 @@ async function save({ db, request, companyId, userId }: Context, pageId: string)
     await tx.insert(pageRevisions).values({ companyId, pageId, revision, content: anchoredContent, authorId: userId });
     await recordActivity(tx, companyId, pageId, userId, "edited");
     await refreshAnchors(tx, companyId, pageId, anchoredContent);
-    await syncLinks(tx, companyId, pageId, anchoredContent);
+    await syncLinks(tx, companyId, pageId, anchoredContent, origin);
     return json({ revision, content: anchoredContent });
   });
 }
@@ -586,7 +586,7 @@ async function revision({ db, companyId, userId }: Context, pageId: string, valu
 
 // Copies the page and the descendants the caller can view (hidden subtrees are skipped) next to the original.
 // The caller owns every copy. Restricted pages stay restricted: their grants are copied and the caller is added as editor.
-async function duplicate({ db, companyId, userId }: Context, pageId: string) {
+async function duplicate({ db, origin, companyId, userId }: Context, pageId: string) {
   const result = await db.transaction(async tx => {
     await lockSharing(tx, companyId);
     const { page } = await pageFor(tx, companyId, userId, pageId, "viewer");
@@ -604,7 +604,7 @@ async function duplicate({ db, companyId, userId }: Context, pageId: string) {
       await tx.insert(pages).values({ id: copyId, companyId, spaceId: page.spaceId, parentId: isRoot ? page.parentId : copies.get(original.parentId!)!, ownerId: userId, title, slug: newSlug(title),
         position: isRoot ? await nextPosition(tx, companyId, page.parentId, page.spaceId) : original.position, inherits: original.inherits, content: original.content, revision: 1 });
       await tx.insert(pageRevisions).values({ companyId, pageId: copyId, revision: 1, content: original.content, authorId: userId });
-      await syncLinks(tx, companyId, copyId, original.content);
+      await syncLinks(tx, companyId, copyId, original.content, origin);
       if (!original.inherits) {
         const grants = await tx.select().from(pageGrants).where(and(eq(pageGrants.companyId, companyId), eq(pageGrants.pageId, id)));
         const copied = grants.filter(grant => !(grant.principalType === "user" && grant.principalId === userId))
