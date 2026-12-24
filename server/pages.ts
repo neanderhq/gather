@@ -13,6 +13,7 @@ import { restoreRevision } from "./history.ts";
 import { affectedByGrantChange, notificationRoute, notify } from "./notifications.ts";
 import { pageTagsOf, pageTagsRoute, searchRoute, searchTextOf, tagListRoute } from "./search.ts";
 import { backlinksRoute, syncLinks } from "./links.ts";
+import { decodePageReference } from "./page-reference.ts";
 import { templateById, templateContent, templatesRoute } from "./templates.ts";
 import { reviewDueRoute, reviewInfo, reviewRoute } from "./review.ts";
 import { deliverPendingNotificationEmails } from "./notifications.ts";
@@ -212,6 +213,13 @@ async function pageRoute(context: Context): Promise<Response> {
   if (parts.length === 1 && method === "POST") return create(context);
   if (pageId === "import-markdown" && parts.length === 2 && method === "POST") return importMarkdown(context);
   if (pageId === "archived" && parts.length === 2 && method === "GET") return trash(context);
+  if (pageId === "by-slug" && parts.length === 3 && method === "GET") {
+    const slug = decodePageReference(action);
+    if (!slug || uuidPattern.test(slug)) return notFound();
+    const [page] = await context.db.select({ id: pages.id }).from(pages)
+      .where(and(eq(pages.companyId, context.companyId), eq(pages.slug, slug)));
+    return page ? view(context, page.id) : notFound();
+  }
   if (!pageId || !uuidPattern.test(pageId)) return notFound();
   if (parts.length === 2 && method === "GET") return view(context, pageId);
   if (parts.length === 2 && method === "PATCH") return rename(context, pageId);

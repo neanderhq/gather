@@ -51,7 +51,7 @@ for (const replyInput of ["keyboard", "touch"]) test(`mobile tables and native c
     await request("/api/register", "POST", { name: "Comment author", email: "inline@example.test", password: "A long unique browser test password 42!", companyName: "Comment workspace" });
     const identity = await request("/api/me"), companyId = identity.companies[0].companyId, userId = identity.user.id;
     const base = `/api/companies/${companyId}/pages`;
-    const { id: pageId } = await request(base, "POST", { title: "Onboarding Guide" });
+    const { id: pageId, slug } = await request(base, "POST", { title: "Onboarding Guide" });
     const teammate = await browser.newContext();
     const teammateRegistration = await teammate.request.post(`${origin}/api/register`, { headers: { origin }, data: { name: "QA Reviewer", email: "qa-reviewer@example.test", password: "A long unique browser test password 42!", companyName: "QA workspace" } });
     assert.ok(teammateRegistration.ok());
@@ -71,6 +71,17 @@ for (const replyInput of ["keyboard", "touch"]) test(`mobile tables and native c
       { id: "wide-table", type: "table", props: {}, content: { type: "tableContent", rows: tableRows } },
     ] });
     const page = await context.newPage();
+    if (replyInput === "keyboard") {
+      for (const reference of [pageId, slug]) {
+        const canonicalBacklinks = page.waitForResponse((response: { url(): string; ok(): boolean }) =>
+          response.url() === `${origin}${base}/${pageId}/backlinks` && response.ok());
+        await page.goto(`${origin}/p/${reference}?company=${companyId}#content`);
+        const title = page.getByRole("textbox", { name: "Page title", exact: true });
+        await title.waitFor();
+        assert.equal(await title.inputValue(), "Onboarding Guide");
+        await canonicalBacklinks;
+      }
+    }
     const togglePanel = async () => {
       const desktop = page.getByRole("button", { name: "Discussion & history", exact: true });
       if (await desktop.isVisible()) await desktop.click();

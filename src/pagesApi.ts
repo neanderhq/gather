@@ -1,4 +1,5 @@
 import { api, apiPathSegment, ApiError } from "./api";
+import { uuidPattern } from "../server/page-reference.ts";
 
 // Typed client for the Step 2 page routes in server/pages.ts. The server decides access; these helpers only shape requests.
 export type PageRole = "editor" | "commenter" | "viewer";
@@ -30,7 +31,12 @@ export function pagesApi(companyId: string) {
     favorites: () => api<{ pages: PageLink[] }>(`${base}/favorites`),
     recent: () => api<{ pages: PageLink[] }>(`${base}/recent`),
     archived: () => api<{ pages: ArchivedPage[] }>(`${base}/pages/archived`),
-    page: (id: string) => api<{ page: PageDetail; breadcrumbs: { id: string; title: string }[] }>(`${base}/pages/${apiPathSegment(id)}`),
+    page(reference: string) {
+      if (!reference) return Promise.reject(new ApiError("Page not found.", 404));
+      const segment = apiPathSegment(reference);
+      const path = uuidPattern.test(reference) ? segment : `by-slug/${segment}`;
+      return api<{ page: PageDetail; breadcrumbs: { id: string; title: string }[] }>(`${base}/pages/${path}`);
+    },
     publicSnapshotStatus: (id: string) => api<{ published: boolean }>(`${base}/pages/${apiPathSegment(id)}/public-snapshot`),
     publishSnapshot: (id: string) => api<{ published: true; url: string }>(`${base}/pages/${apiPathSegment(id)}/public-snapshot`, "POST", {}),
     revokeSnapshot: (id: string) => api<{ ok: true; published: false }>(`${base}/pages/${apiPathSegment(id)}/public-snapshot`, "DELETE", {}),

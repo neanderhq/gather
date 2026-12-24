@@ -146,7 +146,18 @@ test("knowledge: search, tags, links, templates and review follow page permissio
     });
 
     await context.test("backlinks hide inaccessible sources; links follow saves and restores", async () => {
-      const slug = ok(await alice(`${api}/pages/${guide}`)).page.slug as string;
+      const byId = ok(await erin(`${api}/pages/${guide}`));
+      const slug = byId.page.slug as string;
+      const bySlug = (value: string, base = api) => `${base}/pages/by-slug/${encodeURIComponent(value)}`;
+      assert.deepEqual(ok(await erin(bySlug(slug))), byId);
+      const privatePage = ok(await alice(`${api}/pages/${hidden}`)).page;
+      assert.equal(ok(await bob(bySlug(privatePage.slug))).page.id, hidden);
+      const inaccessible = await erin(bySlug(privatePage.slug));
+      assert.equal(inaccessible.status, 404);
+      assert.deepEqual(inaccessible, await erin(bySlug("missing-page")));
+      assert.equal((await dave(bySlug(slug, `/api/companies/${d.companyId}`))).status, 404);
+      const archivedPage = await store.db.query.pages.findFirst({ where: eq(schema.pages.id, archived) });
+      assert.equal((await alice(bySlug(archivedPage!.slug))).status, 404);
       await save(alice, hidden, [paragraph("Zebra confidential details."), linkTo(`${origin}/p/${guide}`)]);
       const absolute = linkTo(`${origin}/p/${encodeURIComponent(slug)}?view=summary#part`);
       const linked = await save(bob, bobs, [paragraph("Zebra notes from Bob."), absolute,
@@ -163,7 +174,7 @@ test("knowledge: search, tags, links, templates and review follow page permissio
       // An absolute slug and a relative ID resolve to the same page pair.
       await save(bob, bobs, [paragraph("Zebra notes from Bob."), absolute, tableLinkTo(`/p/${guide}#duplicate`)]);
       assert.deepEqual(ok(await erin(`${api}/pages/${guide}/backlinks`)).pages.map((row: any) => row.id), [bobs]);
-      await save(bob, bobs, [linkTo(`${origin}/p/${opsPage}`)]);
+      await save(bob, bobs, [tableLinkTo(`${origin}/p/${opsPage}?view=summary#cell`)]);
       assert.deepEqual(ok(await erin(`${api}/pages/${guide}/backlinks`)).pages, []);
       assert.deepEqual(ok(await erin(`${api}/pages/${opsPage}/backlinks`)).pages.map((row: any) => row.id), [bobs]);
       // Removing the link removes the backlink; restoring the old revision brings it back.

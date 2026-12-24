@@ -3,11 +3,13 @@ import type { Database, Transaction } from "./database.ts";
 import { memberships, pages, user } from "./schema.ts";
 import { fail } from "./http.ts";
 import { effectiveRole, type PageRole } from "./permissions.ts";
+import { uuidPattern } from "./page-reference.ts";
+
+export { uuidPattern } from "./page-reference.ts";
 
 // Shared helpers for the Step 3 routes (comments, history, activity, notifications).
 export type Db = Database | Transaction;
 export type RouteContext = { db: Database; request: Request; method: string; companyId: string; userId: string; admin: boolean; parts: string[] };
-export const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const rank: Record<PageRole, number> = { viewer: 1, commenter: 2, editor: 3 };
 export const notFound = (what = "Page"): never => fail(404, `${what} not found.`);
 

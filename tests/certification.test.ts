@@ -35,9 +35,14 @@ test("the staging probe registers an owner and certifies backlinks and the invit
   const invitation = { id: "fixture-invitation", email: inbox };
   const pages = origin + companyPath + "/pages";
   const source = pages + "/fixture-directory";
-  const targetPath = "/p/fixture-handover";
-  const fullTarget = origin + targetPath;
-  const backlinks = pages + "/fixture-handover/backlinks";
+  const targetId = "fixture-handover-id";
+  const slug = "fixture-handover";
+  const targetPath = `/p/${targetId}`;
+  const fullTarget = `${origin}/p/${slug}?view=summary#cell`;
+  const backlinks = `${pages}/${targetId}/backlinks`;
+  const table = { type: "table", content: { type: "tableContent", rows: [
+    { cells: [{ type: "tableCell", content: [{ type: "link", href: fullTarget, content: [{ type: "text", text: "Handover" }] }] }] },
+  ] } };
   const directoryBacklink = () => Response.json({ pages: [{ id: "fixture-directory" }] });
   const requests = [
     ["GET", origin + "/ready", null, new Response("")],
@@ -47,9 +52,11 @@ test("the staging probe registers an owner and certifies backlinks and the invit
       user: { id: "fixture-owner" }, companies: [{ companyId: "fixture-company", role: "admin" }],
     })],
     ["POST", pages, session, Response.json({ id: "fixture-directory" })],
-    ["POST", pages, session, Response.json({ id: "fixture-handover" })],
+    ["POST", pages, session, Response.json({ id: targetId, slug })],
+    ["GET", `${pages}/${targetId}`, session, Response.json({ page: { id: targetId } })],
+    ["GET", `${pages}/by-slug/${slug}`, session, Response.json({ page: { id: targetId } })],
     ["PUT", source + "/content", session, Response.json({ revision: 2 })],
-    ["GET", source, session, Response.json({ page: { content: [{ content: [{ href: fullTarget }] }] } })],
+    ["GET", source, session, Response.json({ page: { content: [table] } })],
     ["GET", backlinks, session, directoryBacklink()],
     ["PUT", source + "/content", session, Response.json({ revision: 3 })],
     ["GET", backlinks, session, directoryBacklink()],
@@ -89,10 +96,9 @@ test("the staging probe registers an owner and certifies backlinks and the invit
     }
     if (url.href === source + "/content") {
       const { baseRevision, content } = JSON.parse(String(options.body));
-      const hrefs = content.flatMap((block: { content: { href: string }[] }) => block.content.map(link => link.href));
-      assert.deepEqual([baseRevision, hrefs], [
-        [1, [fullTarget]], [2, [targetPath, fullTarget]], [3, []],
-      ][baseRevision - 1]);
+      if (baseRevision === 1) assert.deepEqual(content, [table]);
+      else if (baseRevision === 2) assert.deepEqual(content[0].content.map((link: { href: string }) => link.href), [targetPath, fullTarget]);
+      else assert.deepEqual([baseRevision, content], [3, []]);
     }
     return response;
   });

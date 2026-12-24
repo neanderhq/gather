@@ -4,6 +4,7 @@ import type { Database } from "./database.ts";
 import { json } from "./http.ts";
 import { visibleRoles } from "./permissions.ts";
 import { pageAccess, uuidPattern, type Db, type RouteContext } from "./access.ts";
+import { decodePageReference } from "./page-reference.ts";
 
 // Internal page links use /p/<pageId> or /p/<slug> on the configured application origin.
 type Json = Record<string, unknown>;
@@ -17,11 +18,7 @@ function internalTarget(value: string, origin: string) {
   const authority = href.match(absoluteHref)?.[0];
   if (authority && URL.parse(href)?.origin !== origin) return;
   const match = (authority ? href.slice(authority.length) : href).match(internalHref);
-  if (!match) return;
-  try {
-    const target = decodeURIComponent(match[1]);
-    if (target !== "." && target !== ".." && !/[/?#\\\u0000-\u001f\u007f]/.test(target)) return target;
-  } catch { /* Malformed UTF-8 escapes are ignored. */ }
+  return match ? decodePageReference(match[1]) : undefined;
 }
 
 // Raw link targets (page ids or slugs) in document order, without duplicates.

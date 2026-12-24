@@ -61,7 +61,8 @@ async function verifyBacklinks(path) {
   const source = await createPage('Directory');
   const target = await createPage('Handover');
   const relative = `/p/${target.id}`;
-  const absolute = new URL(relative, origin).href;
+  const slug = encodeURIComponent(target.slug);
+  const absolute = new URL(`/p/${slug}?view=summary#cell`, origin).href;
   const link = href => ({ type: 'link', href, content: [{ type: 'text', text: 'Handover' }] });
   const sourcePath = `${path}/${source.id}`;
   const save = async (baseRevision, content) => (await app(`${sourcePath}/content`, {
@@ -72,10 +73,17 @@ async function verifyBacklinks(path) {
     assert.deepEqual(pages.map(page => page.id), expected, message);
   };
 
-  const saved = await save(1, [{ type: 'paragraph', content: [link(absolute)] }]);
+  const { page: byId } = await (await app(`${path}/${target.id}`)).json();
+  const { page: bySlug } = await (await app(`${path}/by-slug/${slug}`)).json();
+  assert.equal(byId.id, target.id, 'ID opens Handover');
+  assert.equal(bySlug.id, target.id, 'Slug opens the same Handover page');
+  const table = { type: 'table', content: { type: 'tableContent', rows: [
+    { cells: [{ type: 'tableCell', content: [link(absolute)] }] },
+  ] } };
+  const saved = await save(1, [table]);
   const { page } = await (await app(sourcePath)).json();
-  assert.equal(page.content[0].content[0].href, absolute, 'Full page URL persists on reload');
-  await checkBacklinks([source.id], 'Full same-origin URL creates one backlink');
+  assert.equal(page.content[0].content.rows[0].cells[0].content[0].href, absolute, 'Full page URL persists in the table cell on reload');
+  await checkBacklinks([source.id], 'Full same-origin URL in a table cell creates one backlink');
 
   const mixed = await save(saved.revision, [{ type: 'paragraph', content: [link(relative), link(absolute)] }]);
   await checkBacklinks([source.id], 'Equivalent links create only one backlink');
@@ -83,7 +91,7 @@ async function verifyBacklinks(path) {
   await checkBacklinks([], 'Removing the links removes the backlink');
   await app(`${sourcePath}/revisions/${saved.revision}/restore`, { method: 'POST', body: {} });
   await checkBacklinks([source.id], 'Restoring the full URL restores its backlink');
-  console.info('Backlinks passed for saved, deduplicated, removed and restored same-origin links.');
+  console.info('Backlinks passed for ID and slug lookup, and saved, deduplicated, removed and restored same-origin links.');
 }
 
 const ready = await app('/ready');
