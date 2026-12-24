@@ -100,6 +100,18 @@ try {
     await pause(3_000);
   } while (Date.now() < deadline);
   assert.equal(status, 'accepted', 'The scheduled worker reconciles the persisted invitation receipt');
+
+  if (process.env.NEANDER_CERTIFICATION_BROWSER_PROFILE) {
+    const { verifyBrowser } = await import('/certification-browser/probe.mjs');
+    const { prepareLinkPages, preparePastePage, verifyPageLinks, verifyTablePaste } = await import('/clone-browser.mjs');
+    const write = async (path, method, body) => (await app(path, { method, body })).json();
+    const pages = await prepareLinkPages(write, `${path}/pages`);
+    const paste = await preparePastePage(write, `${path}/pages`);
+    await verifyBrowser({ origin: origin.origin, cookie, scenario: 'selected-page-links-and-table-paste' }, async (page, check) => {
+      await verifyPageLinks(page, { origin: origin.origin, ...pages }, check);
+      await verifyTablePaste(page, { origin: origin.origin, ...paste }, check);
+    });
+  }
 } finally {
   await app('/api/auth/sign-out', { method: 'POST', body: {} });
 }

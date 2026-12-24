@@ -1,6 +1,6 @@
 import { BlockNoteSchema, defaultBlockSpecs, type BlockNoteEditor, type PartialBlock } from "@blocknote/core";
 import { CommentsExtension } from "@blocknote/core/comments";
-import { AddCommentButton, FloatingComposerController, FloatingThreadController, FormattingToolbar, FormattingToolbarController, getFormattingToolbarItems, useCreateBlockNote } from "@blocknote/react";
+import { FloatingComposerController, FloatingThreadController, useCreateBlockNote } from "@blocknote/react";
 import { BlockNoteView } from "@blocknote/shadcn";
 import { useEffect, useMemo, useRef, useState } from "react";
 import "@blocknote/shadcn/style.css";
@@ -11,6 +11,7 @@ import { captureCommentSelection, documentWithAnchors, hydrateAnchors } from "./
 import { Button } from "./components/ui/button";
 import { PageOutline } from "./PageOutline";
 import { pageHeadings } from "./pageToolsModel";
+import { PageEditorToolbars } from "./PageEditorToolbars";
 
 // Only the block types the server keeps (server/content.ts), so nothing a person types silently disappears on save.
 const schema = BlockNoteSchema.create({ blockSpecs: {
@@ -199,8 +200,8 @@ export default function PageEditor({ content, editable, label, onChange, comment
     }}/>}
     {error && <div className="wiki-notice" role="alert">{error}{!ready && <Button variant="outline" size="sm" onClick={() => setAttempt(value => value + 1)}>Retry comments</Button>}</div>}
     <div role="status" className={pasteHint ? "wiki-notice wiki-notice-success pw-table-paste-hint" : undefined}>{pasteHint}</div>
-    <BlockNoteView editor={editor} editable={editable && ready} theme="light" formattingToolbar={false} comments={false} onChange={() => { if (ready && !hydrating.current) { const document = documentWithAnchors(editor); if (outline) setHeadings(pageHeadings(document)); current.current.onChange?.(document); } }}>
-      {(editable || comments?.canComment) && <FormattingToolbarController formattingToolbar={() => <FormattingToolbar>{editable ? getFormattingToolbarItems().filter(item => comments?.canComment || item.key !== "addCommentButton") : <AddCommentButton/>}</FormattingToolbar>}/>}
+    <BlockNoteView editor={editor} editable={editable && ready} theme="light" formattingToolbar={false} linkToolbar={false} comments={false} onChange={() => { if (ready && !hydrating.current) { const document = documentWithAnchors(editor); if (outline) setHeadings(pageHeadings(document)); current.current.onChange?.(document); } }}>
+      <PageEditorToolbars editable={editable && ready} canComment={!!comments?.canComment}/>
       {comments?.canComment && <><FloatingComposerController floatingUIOptions={commentFloatingOptions}/><FloatingThreadController floatingUIOptions={commentFloatingOptions}/></>}
     </BlockNoteView>
   </div>;

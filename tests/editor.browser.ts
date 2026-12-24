@@ -63,7 +63,7 @@ async function withEditorBrowser(run: (fixture: {
   }
 }
 
-for (const replyInput of ["keyboard", "touch"]) test(`mobile tables and native comment mentions (${replyInput} reply)`, { timeout: 120_000 }, async () => {
+for (const replyInput of ["keyboard", "touch"]) test(`mobile tables and native comment mentions (${replyInput} reply)`, { timeout: 120_000 }, async testContext => {
   await withEditorBrowser(async ({ app, store, browser, context, primaryViewport, origin, userId, companyId, base, request }) => {
     const { id: pageId } = await request(base, "POST", { title: "Onboarding Guide" });
     const teammate = await browser.newContext();
@@ -306,109 +306,31 @@ for (const replyInput of ["keyboard", "touch"]) test(`mobile tables and native c
     assert.deepEqual(discardDialogs, ["Are you sure you want to discard this comment?"], "a real outside click still protects the draft");
     assert.equal(await protectedReply.innerText(), "Keep this unsaved reply");
     assert.deepEqual(failures, []);
+
+    if (replyInput === "keyboard" && process.env.PAGES_TEST_DEVICE !== "android") {
+      await testContext.test("selected page links survive validation and save failures, reload, and navigation", async () => {
+        const { prepareLinkPages, verifyPageLinks } = await import(new URL("../.neander/certify-browser.mjs", import.meta.url).href);
+        const pages = await prepareLinkPages(request, base);
+        await request(`${base}/${pages.destinationId}/grants`, "PUT", { inherits: false, grants: [
+          { principalType: "user", principalId: userId, role: "editor" },
+        ] });
+        const linkPage = await context.newPage();
+        await verifyPageLinks(linkPage, { origin, ...pages }, (name: string, passed: boolean) => assert.ok(passed, name));
+        const inaccessible = await teammate.request.get(`${origin}${base}/${pages.destinationId}`);
+        assert.equal(inaccessible.status(), 404);
+        await linkPage.close();
+      });
+    }
   });
 });
 
 test("table paste handles TSV, HTML and prose through undo and save/reload", { timeout: 60_000 }, async () => {
-  await withEditorBrowser(async ({ context, origin, companyId, userId, base, request }) => {
-    const { id } = await request(base, "POST", { title: "Clipboard examples" });
-    await verifyTablePaste(await context.newPage(), origin, companyId, userId, id, request);
+  await withEditorBrowser(async ({ context, origin, base, request }) => {
+    const { preparePastePage, verifyTablePaste } = await import(new URL("../.neander/certify-browser.mjs", import.meta.url).href);
+    const fixture = await preparePastePage(request, base);
+    await verifyTablePaste(await context.newPage(), { origin, ...fixture }, (name: string, passed: boolean) => assert.ok(passed, name));
   });
 });
-
-async function verifyTablePaste(page: Page, origin: string, companyId: string, userId: string, pageId: string,
-  request: (path: string, method: string, data: unknown) => Promise<unknown>) {
-  const endpoint = `/api/companies/${companyId}/pages/${pageId}/content`;
-  const initialGrid = Array.from({ length: 3 }, () => Array<string>(5).fill(""));
-  initialGrid[2][4] = "Keep this cell";
-  const tables = ["tsv", "html", "prose", "sparse"].map(id => ({
-    id, type: "table", props: {}, content: {
-      type: "tableContent",
-      ...(id === "tsv" ? { headerRows: 1, columnWidths: [154, null, null, null, null] } : {}),
-      rows: initialGrid.map(row => ({
-        cells: row.map(text => ({ type: "tableCell", props: {}, content: text ? [{ type: "text", text, styles: {} }] : [] })),
-      })),
-    },
-  }));
-  await request(endpoint, "PUT", { baseRevision: 1, content: tables });
-  await page.goto(`${origin}/tests/fixtures/editor.html?company=${companyId}&page=${pageId}&user=${userId}&admin=1`);
-  const editor = page.locator(".tiptap[contenteditable=true]").first();
-  const table = (index: number) => editor.locator(".tableWrapper table").nth(index);
-  const grid = (index: number) => table(index).locator("tr").evaluateAll(rows =>
-    rows.map(row => Array.from(row.querySelectorAll("td, th"), cell => (cell as HTMLElement).innerText.trim())));
-  const waitForSave = () => page.waitForResponse(response =>
-    response.request().method() === "PUT" && new URL(response.url()).pathname === endpoint && response.ok());
-  const withSave = async (edit: () => Promise<unknown>) => {
-    const saved = waitForSave();
-    await edit();
-    await saved;
-    await page.locator(".pw-save-saved").waitFor();
-  };
-  const paste = async (index: number, plain: string, formatted?: string, row = 0, column = 0) => {
-    await table(index).locator("tr").nth(row).locator("td, th").nth(column).locator("p").click();
-    await editor.evaluate((element, data) => {
-      const clipboardData = new DataTransfer();
-      clipboardData.setData("text/plain", data.plain);
-      if (data.formatted) clipboardData.setData("text/html", data.formatted);
-      element.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
-    }, { plain, formatted });
-  };
-  const matrix = [
-    ["Name", "Role", "Team", "Shift"],
-    ...Array.from({ length: 6 }, (_, row) => [`Person ${row + 1}`, "Reviewer", "Docs", "Late"]),
-  ];
-  matrix[1][2] = "";
-  const tsvMatrix = matrix.map(row => [...row]);
-  tsvMatrix[0][0] = '<Name & "role">';
-  tsvMatrix[1][0] = "Person 1\nSecond line";
-  tsvMatrix[2][0] = "Person 2\tWeekend";
-  const tsv = tsvMatrix.map(row => row.map(cell => /["\n\t]/.test(cell) ? `"${cell.replace(/"/g, '""')}"` : cell).join("\t")).join("\r\n") + "\r\n";
-  const html = '<table><tbody>' + matrix.map((row, rowIndex) => '<tr>' +
-    row.map((cell, column) => '<td>' + (rowIndex === 0 && column === 0 ? `<strong>${cell}</strong>` : cell) + '</td>').join('') +
-    '</tr>').join('') + '</tbody></table>';
-  const expectedGrid = (values: string[][]) => values.map((row, index) => [...row, initialGrid[index]?.[4] ?? ""]);
-
-  await withSave(() => paste(0, tsv));
-  assert.deepEqual(await grid(0), expectedGrid(tsvMatrix), "TSV creates cells and preserves the existing fifth column");
-  assert.equal(await table(0).locator("tr").first().locator("th").count(), 5, "TSV preserves the header row");
-  assert.match(await table(0).locator("col").first().getAttribute("style") ?? "", /154px/, "TSV preserves the column width");
-  await withSave(() => page.keyboard.press("Control+z"));
-  assert.deepEqual(await grid(0), initialGrid, "one undo restores the original table");
-  await withSave(() => page.keyboard.press("Control+Shift+z"));
-  assert.deepEqual(await grid(0), expectedGrid(tsvMatrix));
-
-  await paste(0, "Other\tValues\nMore\tData\nNext\tRow", undefined, 0, 4);
-  await page.getByRole("status").filter({ hasText: "Choose an empty range" }).waitFor();
-  assert.deepEqual(await grid(0), expectedGrid(tsvMatrix), "a paste that overlaps existing cells leaves the grid intact");
-
-  await withSave(() => paste(1, "Plain fallback", html));
-  assert.deepEqual(await grid(1), expectedGrid(matrix), "formatted HTML still uses native table paste");
-  assert.equal(await table(1).locator("strong").innerText(), "Name");
-
-  const prose = "An ordinary *first* line\n\nAn ordinary second line";
-  await withSave(() => paste(2, prose));
-  await page.getByRole("status").filter({ hasText: "copy a formatted table" }).waitFor();
-  const proseGrid = initialGrid.map(row => [...row]);
-  proseGrid[0][0] = prose;
-  assert.deepEqual(await grid(2), proseGrid, "ordinary multiline text stays in one cell");
-
-  const sparseGrid = initialGrid.map(row => [...row]);
-  sparseGrid[1][2] = "First";
-  sparseGrid[2][3] = "Second";
-  await withSave(() => paste(3, "First\t\r\n\tSecond", undefined, 1, 2));
-  assert.deepEqual(await grid(3), sparseGrid, "sparse TSV preserves the diagonal, blank cells, and adjacent content");
-  assert.equal(await page.getByRole("status").filter({ hasText: "copy a formatted table" }).count(), 0);
-
-  await page.reload();
-  await editor.waitFor();
-  assert.deepEqual(await grid(0), expectedGrid(tsvMatrix));
-  assert.equal(await table(0).locator("tr").first().locator("th").count(), 5);
-  assert.match(await table(0).locator("col").first().getAttribute("style") ?? "", /154px/);
-  assert.deepEqual(await grid(1), expectedGrid(matrix));
-  assert.equal(await table(1).locator("strong").innerText(), "Name");
-  assert.deepEqual(await grid(2), proseGrid);
-  assert.deepEqual(await grid(3), sparseGrid);
-}
 
 test("the Notion editor frames pasted embeds only after resolver approval", { timeout: 30_000 }, async () => {
   const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_MODULE || "playwright") as typeof import("playwright");
