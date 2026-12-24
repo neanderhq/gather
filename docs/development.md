@@ -29,6 +29,14 @@ auth secret is then generated under ignored `.data/` if none was supplied. Keep
 this directory and console-mail output private. Tests use their own temporary
 databases and must never attach a real workspace database.
 
+With no mail provider, local development prints links to the server terminal.
+Production delivery uses [the managed email binding](MANAGED_EMAIL.md). A missing binding makes production mail unavailable. Development console links stay local.
+
+The application owns its authorization decisions. See [the role matrix](ROLE_MATRIX.md)
+before changing page inheritance, archived-tree access, memberships, uploads or
+public snapshot behavior. See [backup and restore](BACKUP_RESTORE.md) before
+handling real data. Tests and image checks are not a backup/recovery drill.
+
 ## Rebuild backlinks
 
 To index links in pages saved before same-origin URLs were supported, run
@@ -40,14 +48,6 @@ normal runtime bindings.
 
 The command can be repeated and only replaces derived backlink rows. It leaves
 page content, revisions and permissions intact.
-
-With no mail provider, local development prints links to the server terminal.
-Production delivery uses [the managed email binding](MANAGED_EMAIL.md). A missing binding makes production mail unavailable. Development console links stay local.
-
-The application owns its authorization decisions. See [the role matrix](ROLE_MATRIX.md)
-before changing page inheritance, archived-tree access, memberships, uploads or
-public snapshot behavior. See [backup and restore](BACKUP_RESTORE.md) before
-handling real data. Tests and image checks are not a backup/recovery drill.
 
 ## Interface framework
 

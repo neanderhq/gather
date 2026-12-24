@@ -20,13 +20,13 @@ test("links: relative and same-origin page URLs are found in text, tables and ch
   const table = tableLinkTo(`${origin}/p/in-table?tab=notes#cell`);
   const nested = { ...paragraph("x"), children: [linkTo("/p/child-slug#part")] };
   const content = [
-    linkTo("/p/abc"), linkTo(`${origin}/p/abc?x=1#top`), table, nested,
+    linkTo("/p/abc"), linkTo(`${origin}/p/abc?x=1#top`), linkTo("/p/query?text=some words"), table, nested,
     linkTo("https://example.test/p/external"), linkTo(origin.replace("http:", "https:") + "/p/wrong-scheme"),
     linkTo("//127.0.0.1:5173/p/scheme-relative"), linkTo("http://user@127.0.0.1:5173/p/credentials"),
     linkTo(`${origin}/public/snapshot`), linkTo(`${origin}/other/../p/unrelated`),
     linkTo(`${origin}/p/%ZZ`), linkTo(`${origin}/p/%FF`), linkTo("/p/invalid%2Fsegment"),
   ];
-  assert.deepEqual(linkTargets(content, origin), ["abc", "in-table", "child-slug"]);
+  assert.deepEqual(linkTargets(content, origin), ["abc", "query", "in-table", "child-slug"]);
 });
 
 test("knowledge: search, tags, links, templates and review follow page permissions", async context => {

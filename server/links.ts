@@ -8,12 +8,12 @@ import { pageAccess, uuidPattern, type Db, type RouteContext } from "./access.ts
 // Internal page links use /p/<pageId> or /p/<slug> on the configured application origin.
 type Json = Record<string, unknown>;
 const isObject = (value: unknown): value is Json => !!value && typeof value === "object" && !Array.isArray(value);
-const internalHref = /^\/p\/([^/?#]{1,128})(?:[?#].*)?$/;
+const internalHref = /^\/p\/([^/\s?#]{1,128})(?:[?#].*)?$/;
 const absoluteHref = /^https?:\/\/[^/?#@]+(?=\/p\/)/i;
 
 function internalTarget(value: string, origin: string) {
   const href = value.trim();
-  if (/[\s\\\u0000-\u001f\u007f]|%(?![\da-f]{2})/i.test(href)) return;
+  if (/[\\\u0000-\u001f\u007f]/.test(href)) return;
   const authority = href.match(absoluteHref)?.[0];
   if (authority && URL.parse(href)?.origin !== origin) return;
   const match = (authority ? href.slice(authority.length) : href).match(internalHref);
@@ -62,7 +62,7 @@ export async function syncLinks(db: Db, companyId: string, sourceId: string, con
   if (values.length) await db.insert(pageLinks).values(values).onConflictDoNothing();
 }
 
-// Lock and read one source at a time so a concurrent save cannot leave its index stale.
+// Serialize with saves while allowing other pages to reference this row.
 export async function rebuildLinks(db: Database, origin: string) {
   let after: string | undefined;
   for (;;) {
@@ -72,7 +72,7 @@ export async function rebuildLinks(db: Database, origin: string) {
     for (const { id } of batch) {
       await db.transaction(async tx => {
         const [page] = await tx.select({ companyId: pages.companyId, content: pages.content })
-          .from(pages).where(eq(pages.id, id)).for("update");
+          .from(pages).where(eq(pages.id, id)).for("no key update");
         if (page) await syncLinks(tx, page.companyId, id, page.content, origin);
       });
     }
