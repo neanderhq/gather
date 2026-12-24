@@ -6,7 +6,7 @@ import {
   useEditorState, useExtension, type LinkToolbarProps,
 } from "@blocknote/react";
 import { Link2 } from "lucide-react";
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { safeLink } from "../server/link-url.ts";
 import { Button } from "./components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "./components/ui/dialog";
@@ -14,9 +14,10 @@ import { Input } from "./components/ui/input";
 import { Label } from "./components/ui/label";
 
 type Range = { from: number; to: number };
+type EditorState = BlockNoteEditor["prosemirrorState"];
 type LinkDraft = {
   range: Range;
-  doc: BlockNoteEditor["prosemirrorState"]["doc"];
+  doc: EditorState["doc"];
   href: string;
   text?: string;
 };
@@ -53,11 +54,14 @@ export function PageEditorToolbars({ editable, canComment }: { editable: boolean
   const { showSelection } = useExtension(ShowSelectionExtension);
   const [draft, setDraft] = useState<LinkDraft>();
   const [error, setError] = useState("");
+  const returnSelection = useRef<{ doc: EditorState["doc"]; bookmark: ReturnType<EditorState["selection"]["getBookmark"]> }>(null);
   const linkOpen = editable && !!draft;
 
   const open = useCallback((range: Range, href: string, text?: string) => {
+    const { doc, selection } = editor.prosemirrorState;
+    returnSelection.current = { doc, bookmark: selection.getBookmark() };
     setError("");
-    setDraft({ range, href, text, doc: editor.prosemirrorState.doc });
+    setDraft({ range, href, text, doc });
   }, [editor]);
 
   const openForSelection = useCallback(() => {
@@ -121,22 +125,35 @@ export function PageEditorToolbars({ editable, canComment }: { editable: boolean
       setError("The page changed. Close this dialog and select the text again.");
       return;
     }
-    if (draft.text !== undefined) {
-      editor.editLink(href, draft.text, draft.range.from);
-    } else {
-      editor.transact(transaction => {
-        const { from, to } = draft.range;
-        transaction.addMark(from, to, transaction.doc.type.schema.mark("link", { href }));
-      });
-    }
+    editor.transact(transaction => {
+      const { from, to } = draft.range;
+      let end = to;
+      if (draft.text !== undefined && draft.text !== transaction.doc.textBetween(from, to)) {
+        transaction.insertText(draft.text, from, to);
+        end = from + draft.text.length;
+      }
+      transaction.addMark(from, end, transaction.doc.type.schema.mark("link", { href }));
+      const previous = returnSelection.current;
+      if (previous) returnSelection.current = { doc: transaction.doc, bookmark: previous.bookmark.map(transaction.mapping) };
+    });
     setDraft(undefined);
+  }
+
+  function restoreEditorFocus(event: Event) {
+    event.preventDefault();
+    const previous = returnSelection.current;
+    returnSelection.current = null;
+    if (previous?.doc === editor.prosemirrorState.doc) {
+      editor.transact(transaction => transaction.setSelection(previous.bookmark.resolve(transaction.doc)));
+    }
+    editor.focus();
   }
 
   return <>
     {(editable || canComment) && <FormattingToolbarController formattingToolbar={formattingToolbar}/>}
     {editable && <LinkToolbarController linkToolbar={linkToolbar}/>}
     <Dialog open={linkOpen} onOpenChange={open => { if (!open) setDraft(undefined); }}>
-      {draft && <DialogContent onCloseAutoFocus={event => { event.preventDefault(); editor.focus(); }}>
+      {draft && <DialogContent onCloseAutoFocus={restoreEditorFocus}>
         <DialogTitle>{draft.text === undefined ? "Create link" : "Edit link"}</DialogTitle>
         <DialogDescription>Set the destination for this link.</DialogDescription>
         <form className="grid gap-3" onSubmit={apply}>
