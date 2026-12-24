@@ -25,8 +25,11 @@ test("links: relative and same-origin page URLs are found in text, tables and ch
     linkTo("//127.0.0.1:5173/p/scheme-relative"), linkTo("http://user@127.0.0.1:5173/p/credentials"),
     linkTo(`${origin}/public/snapshot`), linkTo(`${origin}/other/../p/unrelated`),
     linkTo(`${origin}/p/%ZZ`), linkTo(`${origin}/p/%FF`), linkTo("/p/invalid%2Fsegment"),
+    linkTo("/p/wrong-workspace?%63ompany=other&company=local"),
+    linkTo("/p/current-workspace?company=local&company=other"),
+    linkTo("/p/fragment#?company=other"),
   ];
-  assert.deepEqual(linkTargets(content, origin), ["abc", "query", "in-table", "child-slug"]);
+  assert.deepEqual(linkTargets(content, origin, "local"), ["abc", "query", "in-table", "child-slug", "current-workspace", "fragment"]);
 });
 
 test("knowledge: search, tags, links, templates and review follow page permissions", async context => {
@@ -324,6 +327,30 @@ test("knowledge: search, tags, links, templates and review follow page permissio
       assert.notEqual(after[0].readAt, null);
       assert.equal(await dueFor(b.userId), 1);
       assert.deepEqual(ok(await bob(`${api}/review-due?mine=1`)).pages, []);
+    });
+
+    await context.test("backlinks honor the workspace chosen by full and relative page URLs", async () => {
+      const otherApi = `/api/companies/${d.companyId}`;
+      const sharedSlug = ok(await erin(`${api}/pages/${opsPage}`)).page.slug as string;
+      await store.db.update(schema.pages).set({ slug: sharedSlug }).where(eq(schema.pages.id, otherCompany));
+      assert.equal(ok(await dave(`${otherApi}/pages/by-slug/${sharedSlug}`)).page.id, otherCompany);
+      const source = await createPage(alice, api, "Directory", "Workspace references");
+      const localBacklinks = async () => ok(await erin(`${api}/pages/${opsPage}/backlinks`)).pages.map((row: { id: string }) => row.id);
+      const otherBacklinks = async () => ok(await dave(`${otherApi}/pages/${otherCompany}/backlinks`)).pages;
+      const href = (companyId: string) => `/p/${sharedSlug}?view=summary&company=${encodeURIComponent(companyId)}#cell`;
+
+      const crossWorkspace = await save(alice, source, [linkTo(origin + href(d.companyId)), linkTo(href(d.companyId))]);
+      assert.deepEqual(await localBacklinks(), []);
+      assert.deepEqual(await otherBacklinks(), []);
+
+      await save(alice, source, [linkTo(origin + href(a.companyId)), linkTo(href(a.companyId))]);
+      assert.deepEqual(await localBacklinks(), [source]);
+      assert.deepEqual(await otherBacklinks(), []);
+
+      ok(await alice(`${api}/pages/${source}/revisions/${crossWorkspace}/restore`, "POST"));
+      await rebuildLinks(store.db, origin);
+      assert.deepEqual(await localBacklinks(), []);
+      assert.deepEqual(await otherBacklinks(), []);
     });
   } finally {
     await store.close();

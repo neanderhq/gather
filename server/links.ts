@@ -12,23 +12,28 @@ const isObject = (value: unknown): value is Json => !!value && typeof value === 
 const internalHref = /^\/p\/([^/\s?#]{1,128})(?:[?#].*)?$/;
 const absoluteHref = /^https?:\/\/[^/?#@]+(?=\/p\/)/i;
 
-function internalTarget(value: string, origin: string) {
+function internalTarget(value: string, origin: string, companyId: string) {
   const href = value.trim();
   if (/[\\\u0000-\u001f\u007f]/.test(href)) return;
   const authority = href.match(absoluteHref)?.[0];
-  if (authority && URL.parse(href)?.origin !== origin) return;
   const match = (authority ? href.slice(authority.length) : href).match(internalHref);
-  return match ? decodePageReference(match[1]) : undefined;
+  if (!match) return;
+  const url = URL.parse(href, origin);
+  if (!url || url.origin !== origin) return;
+  // The workspace picker uses the first company value when a link is opened.
+  const company = url.searchParams.get("company");
+  if (company !== null && company !== companyId) return;
+  return decodePageReference(match[1]);
 }
 
 // Raw link targets (page ids or slugs) in document order, without duplicates.
-export function linkTargets(content: unknown, origin: string): string[] {
+export function linkTargets(content: unknown, origin: string, companyId: string): string[] {
   const found = new Set<string>();
   const inline = (value: unknown) => {
     if (!Array.isArray(value)) return;
     for (const item of value) {
       if (!isObject(item) || item.type !== "link" || typeof item.href !== "string") continue;
-      const target = internalTarget(item.href, origin);
+      const target = internalTarget(item.href, origin, companyId);
       if (target) found.add(target);
     }
   };
@@ -50,7 +55,7 @@ export function linkTargets(content: unknown, origin: string): string[] {
 // Replaces the outgoing links of one page. Targets must be pages of the same company; unknown targets and self links are ignored.
 export async function syncLinks(db: Db, companyId: string, sourceId: string, content: unknown, origin: string) {
   await db.delete(pageLinks).where(and(eq(pageLinks.companyId, companyId), eq(pageLinks.sourceId, sourceId)));
-  const targets = linkTargets(content, origin).slice(0, 500);
+  const targets = linkTargets(content, origin, companyId).slice(0, 500);
   if (!targets.length) return;
   const ids = targets.filter(target => uuidPattern.test(target)), slugs = targets.filter(target => !uuidPattern.test(target));
   const matches = [ids.length ? inArray(pages.id, ids) : undefined, slugs.length ? inArray(pages.slug, slugs) : undefined].filter(Boolean);
