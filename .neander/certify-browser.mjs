@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 
 const paragraphLabel = 'Read the handbook';
 const cellLabel = 'Open team handbook';
+const intranetLabel = 'Open team intranet';
 const destinationTitle = 'Fictional handbook';
 
 export async function prepareLinkPages(write, base) {
@@ -12,7 +13,7 @@ export async function prepareLinkPages(write, base) {
   await write(`${sourceApiPath}/content`, 'PUT', { baseRevision: 1, content: [
     { id: 'directory', type: 'paragraph', content: inline(`${paragraphLabel} before Friday.`) },
     { id: 'resources', type: 'table', content: { type: 'tableContent', rows: [
-      { cells: [cellLabel, 'Notes'].map(text => ({ type: 'tableCell', props: {}, content: inline(text) })) },
+      { cells: [cellLabel, intranetLabel].map(text => ({ type: 'tableCell', props: {}, content: inline(text) })) },
     ] } },
   ] });
   return { sourceId, destinationId, sourceApiPath };
@@ -76,6 +77,8 @@ export async function verifyPageLinks(page, { origin, sourceId, destinationId, s
     await paragraph.getAttribute('href') === destinationUrl);
   await page.getByRole('button', { name: 'Retry', exact: true }).click();
   await saved.waitFor();
+  await page.reload();
+  verify('retry-persists-paragraph-link', await paragraph.getAttribute('href') === destinationUrl);
 
   await select(cellLabel);
   await page.keyboard.press('Control+k');
@@ -119,4 +122,14 @@ export async function verifyPageLinks(page, { origin, sourceId, destinationId, s
   await page.reload();
   verify('removal-keeps-table-label-after-reload', await paragraph.getAttribute('href') === destinationUrl &&
     await tableLink.count() === 0 && await editor.locator('td').getByText(cellLabel, { exact: true }).textContent() === cellLabel);
+
+  await select(intranetLabel);
+  await page.getByRole('button', { name: 'Create link', exact: true }).click();
+  await field.fill('intranet');
+  await apply.click();
+  const intranetLink = editor.locator('td').getByRole('link', { name: intranetLabel, exact: true });
+  await intranetLink.waitFor();
+  await saved.waitFor();
+  await page.reload();
+  verify('single-label-hostname-persists', await intranetLink.getAttribute('href') === 'https://intranet');
 }

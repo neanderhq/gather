@@ -28,7 +28,7 @@ function editorLink(value: string) {
   if (/^mailto:/i.test(href)) return safeLink(href);
   if (/^https?:\/\/[^/\s\\][^\s\\]*$/i.test(href)) return safeLink(href);
   // Keep the editor's HTTPS shortcut for a bare hostname.
-  if (/^(?:localhost|[^\s/:?#\\]+\.[^\s/:?#\\]+)(?::\d+)?(?:[/?#][^\s\\]*)?$/i.test(href)) {
+  if (/^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?|[^\s/:?#\\]+\.[^\s/:?#\\]+)(?::\d+)?(?:[/?#][^\s\\]*)?$/i.test(href)) {
     return safeLink(`https://${href}`);
   }
 }
