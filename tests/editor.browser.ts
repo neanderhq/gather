@@ -65,7 +65,7 @@ async function withEditorBrowser(run: (fixture: {
 
 for (const replyInput of ["keyboard", "touch"]) test(`mobile tables and native comment mentions (${replyInput} reply)`, { timeout: 120_000 }, async testContext => {
   await withEditorBrowser(async ({ app, store, browser, context, primaryViewport, origin, userId, companyId, base, request }) => {
-    const { id: pageId } = await request(base, "POST", { title: "Onboarding Guide" });
+    const { id: pageId, slug } = await request(base, "POST", { title: "Onboarding Guide" });
     const teammate = await browser.newContext();
     const teammateRegistration = await teammate.request.post(`${origin}/api/register`, { headers: { origin }, data: { name: "QA Reviewer", email: "qa-reviewer@example.test", password: "A long unique browser test password 42!", companyName: "QA workspace" } });
     assert.ok(teammateRegistration.ok());
@@ -84,6 +84,22 @@ for (const replyInput of ["keyboard", "touch"]) test(`mobile tables and native c
       { id: "selected", type: "paragraph", content: [{ type: "text", text: sourceText, styles: {} }] },
       { id: "wide-table", type: "table", props: {}, content: { type: "tableContent", rows: tableRows } },
     ] });
+    if (replyInput === "keyboard") {
+      const linkedPage = await context.newPage();
+      try {
+        for (const reference of [pageId, slug]) {
+          await Promise.all([
+            linkedPage.waitForResponse(`${origin}${base}/${pageId}/backlinks`).then(
+              (response: { ok(): boolean }) => assert.ok(response.ok(), "Backlinks load using the canonical page ID"),
+            ),
+            linkedPage.goto(`${origin}/p/${reference}?company=${companyId}#content`),
+          ]);
+          assert.equal(await linkedPage.getByRole("textbox", { name: "Page title", exact: true }).inputValue(), "Onboarding Guide");
+        }
+      } finally {
+        await linkedPage.close();
+      }
+    }
     const page = await context.newPage();
     const togglePanel = async () => {
       const desktop = page.getByRole("button", { name: "Discussion & history", exact: true });
