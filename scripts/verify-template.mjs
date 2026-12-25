@@ -204,7 +204,7 @@ async function main() {
     await json(await admin.post(base,{headers:{origin:"https://other.apps.neander.ai"},data:{title:"Cross-origin must not create",spaceId:demo.spaces[0].id}}),403);
     await json(await anonymous.post("/api/auth/request-password-reset",{data:{email:"admin@pages.test"}}),mail ? 200 : 503);
     if (mail) {
-      const reset=[...mail.jobs.values()].find(job=>job.message.subject==="Reset your Gather password");
+      const reset=[...mail.jobs.values()].find(job=>job.message.subject==="Reset your Neander Team Wiki password");
       assert.match(reset?.message.html ?? "",/Reset password/);
       assert.equal(reset.message.to,"admin@pages.test");
       await json(await admin.post(`${base}/${restricted.id}/comments`,{data:{body:"Please check this @editor."}}));
@@ -215,13 +215,13 @@ async function main() {
     await json(await outsider.get(base),404);
     const markdown=await admin.get(`${base}/${welcome.id}/export-markdown`);assert.equal(markdown.status(),200);assert.match(await markdown.text(),/pages:page-title/);
     const snapshot=await json(await admin.post(`${base}/${welcome.id}/public-snapshot`,{data:{}}));assert.equal(new URL(snapshot.url).origin,origin);
-    const publicView=await anonymous.get(snapshot.url);assert.equal(publicView.status(),200);assert.match(await publicView.text(),/Welcome to Gather/);
+    const publicView=await anonymous.get(snapshot.url);assert.equal(publicView.status(),200);assert.match(await publicView.text(),/Welcome to Neander Team Wiki/);
     await json(await admin.delete(`${base}/${welcome.id}/public-snapshot`,{data:{}}));assert.equal((await anonymous.get(snapshot.url)).status(),404);
     browser=await chromium.launch();
     await verifyInvitation(browser,origin,db,demo.users.find(person=>person.role==="admin").id,admin,mail);
     const context=await browser.newContext({viewport:{width:1500,height:1000},ignoreHTTPSErrors:true,storageState:await admin.storageState()});
     const page=await context.newPage();page.setDefaultTimeout(20000);
-    await page.goto(origin);assert.match(await page.title(),/Gather/);
+    await page.goto(origin);assert.match(await page.title(),/Team Wiki/);
     await page.getByRole("heading",{name:demo.companyName,exact:true}).waitFor();
     await page.waitForFunction(()=>!document.body.textContent.includes("Loading pages…"));
     await page.getByRole("button",{name:"New page",exact:true}).last().waitFor();

@@ -27,7 +27,7 @@ def main():
     project = json.loads((ROOT / 'project.json').read_text())
     package = json.loads((ROOT / 'package.json').read_text())
     require(project['schemaVersion'] == 1 and project['slug'] == 'gather', 'Unknown project identity')
-    require(project['name'] == 'Gather' and package['name'] == 'gather', 'Keep the Gather application identity')
+    require(project['name'] == 'Neander Team Wiki' and package['name'] == 'gather', 'Keep the Gather application identity')
     require(project['repositoryVisibility'] == 'public', 'Template source must be public')
     require('MIT License' in (ROOT / 'LICENSE').read_text(), 'Preserve the MIT license')
     require(not (ROOT / 'init').exists() and not (ROOT / '.vscode').exists(), 'Unexpected executable startup/editor automation')

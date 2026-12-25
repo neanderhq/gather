@@ -51,13 +51,13 @@ function unavailableMailProvider(message?: string, warningMode?: string): MailPr
 
 function copyFor(message: Mail) {
   if (message.kind === "invitation") return {
-    subject: `You’re invited to ${message.company ?? "Gather"}`,
-    context: `You have been invited to ${message.company ?? "a Gather workspace"}.`,
+    subject: `You’re invited to ${message.company ?? "Neander Team Wiki"}`,
+    context: `You have been invited to ${message.company ?? "a Neander Team Wiki workspace"}.`,
     action: "Accept invitation",
     textAction: " Accept the invitation",
   };
   if (message.kind === "password-reset") return {
-    subject: "Reset your Gather password",
+    subject: "Reset your Neander Team Wiki password",
     context: "Use this link to reset your password",
     action: "Reset password",
     textAction: "",
