@@ -7,8 +7,14 @@ import react from "@vitejs/plugin-react";
 import { createApp } from "../server/app.ts";
 import { openDatabase } from "../server/database.ts";
 import { memberships } from "../server/schema.ts";
+import type { Page } from "playwright";
 
-for (const replyInput of ["keyboard", "touch"]) test(`mobile tables and native comment mentions (${replyInput} reply)`, { timeout: 120_000 }, async () => {
+async function withEditorBrowser(run: (fixture: {
+  app: ReturnType<typeof createApp>; store: Awaited<ReturnType<typeof openDatabase>>;
+  browser: any; context: any; primaryViewport: { width: number; height: number };
+  origin: string; userId: string; companyId: string; base: string;
+  request: (path: string, method?: string, data?: unknown) => Promise<any>;
+}) => Promise<void>) {
   const { chromium, devices } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_MODULE || "playwright");
   const primaryViewport = process.env.PAGES_TEST_DEVICE === "android" ? { width: 390, height: 844 } : { width: 1440, height: 900 };
   const store = await openDatabase("memory://");
@@ -51,7 +57,15 @@ for (const replyInput of ["keyboard", "touch"]) test(`mobile tables and native c
     await request("/api/register", "POST", { name: "Comment author", email: "inline@example.test", password: "A long unique browser test password 42!", companyName: "Comment workspace" });
     const identity = await request("/api/me"), companyId = identity.companies[0].companyId, userId = identity.user.id;
     const base = `/api/companies/${companyId}/pages`;
-    const { id: pageId } = await request(base, "POST", { title: "Onboarding Guide" });
+    await run({ app, store, browser, context, primaryViewport, origin, userId, companyId, base, request });
+  } finally {
+    await browser?.close(); await server.close(); await store.close();
+  }
+}
+
+for (const replyInput of ["keyboard", "touch"]) test(`mobile tables and native comment mentions (${replyInput} reply)`, { timeout: 120_000 }, async testContext => {
+  await withEditorBrowser(async ({ app, store, browser, context, primaryViewport, origin, userId, companyId, base, request }) => {
+    const { id: pageId, slug } = await request(base, "POST", { title: "Onboarding Guide" });
     const teammate = await browser.newContext();
     const teammateRegistration = await teammate.request.post(`${origin}/api/register`, { headers: { origin }, data: { name: "QA Reviewer", email: "qa-reviewer@example.test", password: "A long unique browser test password 42!", companyName: "QA workspace" } });
     assert.ok(teammateRegistration.ok());
@@ -70,6 +84,22 @@ for (const replyInput of ["keyboard", "touch"]) test(`mobile tables and native c
       { id: "selected", type: "paragraph", content: [{ type: "text", text: sourceText, styles: {} }] },
       { id: "wide-table", type: "table", props: {}, content: { type: "tableContent", rows: tableRows } },
     ] });
+    if (replyInput === "keyboard") {
+      const linkedPage = await context.newPage();
+      try {
+        for (const reference of [pageId, slug]) {
+          await Promise.all([
+            linkedPage.waitForResponse(`${origin}${base}/${pageId}/backlinks`).then(
+              (response: { ok(): boolean }) => assert.ok(response.ok(), "Backlinks load using the canonical page ID"),
+            ),
+            linkedPage.goto(`${origin}/p/${reference}?company=${companyId}#content`),
+          ]);
+          assert.equal(await linkedPage.getByRole("textbox", { name: "Page title", exact: true }).inputValue(), "Onboarding Guide");
+        }
+      } finally {
+        await linkedPage.close();
+      }
+    }
     const page = await context.newPage();
     const togglePanel = async () => {
       const desktop = page.getByRole("button", { name: "Discussion & history", exact: true });
@@ -292,11 +322,31 @@ for (const replyInput of ["keyboard", "touch"]) test(`mobile tables and native c
     assert.deepEqual(discardDialogs, ["Are you sure you want to discard this comment?"], "a real outside click still protects the draft");
     assert.equal(await protectedReply.innerText(), "Keep this unsaved reply");
     assert.deepEqual(failures, []);
-  } finally {
-    await browser?.close(); await server.close(); await store.close();
-  }
+
+    if (replyInput === "keyboard" && process.env.PAGES_TEST_DEVICE !== "android") {
+      await testContext.test("selected page links survive validation and save failures, reload, and navigation", async () => {
+        const { prepareLinkPages, verifyPageLinks } = await import(new URL("../.neander/certify-browser.mjs", import.meta.url).href);
+        const pages = await prepareLinkPages(request, base);
+        await request(`${base}/${pages.destinationId}/grants`, "PUT", { inherits: false, grants: [
+          { principalType: "user", principalId: userId, role: "editor" },
+        ] });
+        const linkPage = await context.newPage();
+        await verifyPageLinks(linkPage, { origin, ...pages }, (name: string, passed: boolean) => assert.ok(passed, name));
+        const inaccessible = await teammate.request.get(`${origin}${base}/${pages.destinationId}`);
+        assert.equal(inaccessible.status(), 404);
+        await linkPage.close();
+      });
+    }
+  });
 });
 
+test("table paste handles TSV, HTML and prose through undo and save/reload", { timeout: 60_000 }, async () => {
+  await withEditorBrowser(async ({ context, origin, base, request }) => {
+    const { preparePastePage, verifyTablePaste } = await import(new URL("../.neander/certify-browser.mjs", import.meta.url).href);
+    const fixture = await preparePastePage(request, base);
+    await verifyTablePaste(await context.newPage(), { origin, ...fixture }, (name: string, passed: boolean) => assert.ok(passed, name));
+  });
+});
 
 test("the Notion editor frames pasted embeds only after resolver approval", { timeout: 30_000 }, async () => {
   const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_MODULE || "playwright") as typeof import("playwright");

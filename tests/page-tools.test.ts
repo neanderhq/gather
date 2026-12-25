@@ -103,7 +103,9 @@ test("page tool clients send template destinations, backlink navigation IDs and 
   }) as typeof fetch;
   try {
     const destination = join(directory, "pagesApi.mjs");
-    await writeFile(destination, compiled.code.replace('"./api"', JSON.stringify(new URL("../src/api.ts", import.meta.url).href)));
+    await writeFile(destination, compiled.code
+      .replace('"./api"', JSON.stringify(new URL("../src/api.ts", import.meta.url).href))
+      .replace('"../server/page-reference.ts"', JSON.stringify(new URL("../server/page-reference.ts", import.meta.url).href)));
     const { pagesApi } = await import(pathToFileURL(destination).href) as typeof import("../src/pagesApi.ts");
     const client = pagesApi("company / one"), collab = collabApi("company / one");
     assert.deepEqual((await client.templates()).templates.map(template => template.name), ["Handbook", "SOP", "Meeting notes"]);
@@ -112,7 +114,7 @@ test("page tool clients send template destinations, backlink navigation IDs and 
       assert.deepEqual(requests.at(-1)?.body, { templateId: template.id, parentId: "editable-parent", spaceId: "destination-space" });
     }
     await client.page("../auth/sign-out?role=admin#fragment");
-    assert.match(requests.at(-1)!.path, /pages\/\.\.%2Fauth%2Fsign-out%3Frole%3Dadmin%23fragment$/);
+    assert.match(requests.at(-1)!.path, /pages\/by-slug\/\.\.%2Fauth%2Fsign-out%3Frole%3Dadmin%23fragment$/);
     const beforeInvalidId = requests.length;
     assert.throws(() => client.page(".."), /Invalid resource identifier/);
     assert.throws(() => client.page("."), /Invalid resource identifier/);

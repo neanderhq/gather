@@ -21,6 +21,7 @@ import { PermissionsPanel } from "./PermissionsPanel";
 import type { SharingTarget } from "./pagesApi";
 import { moveNeedsReview } from "./sharingModel";
 import { Checkbox } from "@/components/ui/checkbox";
+import { decodePageReference, uuidPattern } from "../server/page-reference.ts";
 import "./pages.css";
 
 const message = (error: unknown) => error instanceof Error ? error.message : "Something went wrong. Please try again.";
@@ -80,9 +81,12 @@ export function PagesWorkspace({ identity, path, navigate, logout }: { identity:
   useEffect(() => { setMovePreview(null); setMoveAcknowledged(false); }, [moveTarget]);
   useEffect(() => { setSharing(null); }, [companyId]);
   const menuButton = useRef<HTMLButtonElement>(null), sidebar = useRef<HTMLElement>(null), importInput = useRef<HTMLInputElement>(null), creating = useRef(false);
-  const pathname = path.split("?")[0];
-  const currentId = pathname.startsWith("/p/") ? decodeURIComponent(pathname.slice(3)) : null;
-  const view = currentId ? "page" : pathname === "/trash" ? "trash" : pathname === "/search" ? "search" : pathname === "/inbox" ? "inbox" : pathname === "/review-due" ? "review-due" : "home";
+  const pathname = path.split(/[?#]/, 1)[0];
+  const pagePath = pathname.startsWith("/p/");
+  const pageReference = pagePath ? decodePageReference(pathname.slice(3)) ?? "" : "";
+  const currentId = uuidPattern.test(pageReference) ? pageReference.toLowerCase()
+    : lists?.pages.find(page => page.slug === pageReference)?.id ?? null;
+  const view = pagePath ? "page" : pathname === "/trash" ? "trash" : pathname === "/search" ? "search" : pathname === "/inbox" ? "inbox" : pathname === "/review-due" ? "review-due" : "home";
   const query = identity.companies.length > 1 ? `?company=${encodeURIComponent(companyId)}` : "";
   const currentCompany = identity.companies.find(company => company.companyId === companyId);
   const companyName = currentCompany?.name ?? "Workspace";
@@ -310,7 +314,7 @@ export function PagesWorkspace({ identity, path, navigate, logout }: { identity:
     </aside>
     <div className="pw-main">
       {loadError ? <>{topbar(null)}<main id="workspace-content" className="pw-canvas" tabIndex={-1}><div className="wiki-message-wrap"><div className="wiki-notice" role="alert">{loadError}</div><Button variant="outline" onClick={() => window.location.reload()}>Try again</Button></div></main></>
-        : view === "page" ? <PageView key={`${companyId}:${pageVersion}`} api={client} collab={collaboration} members={workspace?.members ?? []} userId={identity.user.id} isAdmin={currentCompany?.role === "admin"} pageId={currentId!} topbar={topbar} events={events}/>
+        : view === "page" ? <PageView key={`${companyId}:${pageVersion}`} api={client} collab={collaboration} members={workspace?.members ?? []} userId={identity.user.id} isAdmin={currentCompany?.role === "admin"} pageId={pageReference} topbar={topbar} events={events}/>
         : <>{topbar(<span className="pw-crumb-text">{view === "trash" ? "Archive" : view === "search" ? "Search pages" : view === "inbox" ? "Notifications" : view === "review-due" ? "Review due" : "Home"}</span>)}<main id="workspace-content" className="pw-canvas" tabIndex={-1}><div className="pw-page">
           {view === "trash" ? <TrashList pages={trash} spaces={spaces} busy={busy} onRestore={page => void restore(page)}/>
             : view === "search" ? <SearchView api={collaboration} members={workspace?.members ?? []} spaces={spaces} onOpen={open}/>

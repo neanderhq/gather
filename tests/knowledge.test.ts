@@ -4,7 +4,7 @@ import { and, eq } from "drizzle-orm";
 import { createApp } from "../server/app.ts";
 import { openDatabase } from "../server/database.ts";
 import * as schema from "../server/schema.ts";
-import { linkTargets } from "../server/links.ts";
+import { linkTargets, rebuildLinks } from "../server/links.ts";
 
 const origin = "http://127.0.0.1:5173";
 const password = "A long unique test password 42!";
@@ -12,12 +12,24 @@ const secret = "test-secret-only-4b8c94b68da4933a43b0fd0ef33487de";
 const day = 24 * 60 * 60 * 1000;
 const paragraph = (text: string) => ({ type: "paragraph", props: {}, content: [{ type: "text", text, styles: {} }], children: [] });
 const linkTo = (href: string, label = "see also") => ({ type: "paragraph", props: {}, content: [{ type: "link", href, content: [{ type: "text", text: label, styles: {} }] }], children: [] });
+const tableLinkTo = (href: string) => ({ type: "table", content: { type: "tableContent", rows: [
+  { cells: [{ type: "tableCell", props: {}, content: linkTo(href).content }] },
+] } });
 
-test("links: internal /p/ links are found in text, tables and children; external links are ignored", () => {
-  const table = { type: "table", content: { type: "tableContent", rows: [{ cells: [{ type: "tableCell", props: {}, content: [{ type: "link", href: "/p/in-table", content: [] }] }] }] } };
+test("links: relative and same-origin page URLs are found in text, tables and children", () => {
+  const table = tableLinkTo(`${origin}/p/in-table?tab=notes#cell`);
   const nested = { ...paragraph("x"), children: [linkTo("/p/child-slug#part")] };
-  const content = [linkTo("/p/abc"), linkTo("https://example.com/p/abc"), linkTo("/p/abc?x=1"), table, nested];
-  assert.deepEqual(linkTargets(content), ["abc", "in-table", "child-slug"]);
+  const content = [
+    linkTo("/p/abc"), linkTo(`${origin}/p/abc?x=1#top`), linkTo("/p/query?text=some words"), table, nested,
+    linkTo("https://example.test/p/external"), linkTo(origin.replace("http:", "https:") + "/p/wrong-scheme"),
+    linkTo("//127.0.0.1:5173/p/scheme-relative"), linkTo("http://user@127.0.0.1:5173/p/credentials"),
+    linkTo(`${origin}/public/snapshot`), linkTo(`${origin}/other/../p/unrelated`),
+    linkTo(`${origin}/p/%ZZ`), linkTo(`${origin}/p/%FF`), linkTo("/p/invalid%2Fsegment"),
+    linkTo("/p/wrong-workspace?%63ompany=other&company=local"),
+    linkTo("/p/current-workspace?company=local&company=other"),
+    linkTo("/p/fragment#?company=other"),
+  ];
+  assert.deepEqual(linkTargets(content, origin, "local"), ["abc", "query", "in-table", "child-slug", "current-workspace", "fragment"]);
 });
 
 test("knowledge: search, tags, links, templates and review follow page permissions", async context => {
@@ -77,7 +89,7 @@ test("knowledge: search, tags, links, templates and review follow page permissio
   // Archived page with matching text, and another company's page with matching text.
   const archived = await createPage(alice, api, "Zebra archived plan", "Zebra archived details.");
   ok(await alice(`${api}/pages/${archived}/archive`, "POST"));
-  await createPage(dave, `/api/companies/${d.companyId}`, "Zebra company B", "Zebra company B details.");
+  const otherCompany = await createPage(dave, `/api/companies/${d.companyId}`, "Zebra company B", "Zebra company B details.");
 
   try {
     await context.test("search never returns inaccessible titles, snippets or counts", async () => {
@@ -137,9 +149,22 @@ test("knowledge: search, tags, links, templates and review follow page permissio
     });
 
     await context.test("backlinks hide inaccessible sources; links follow saves and restores", async () => {
-      const slug = ok(await alice(`${api}/pages/${guide}`)).page.slug as string;
-      await save(alice, hidden, [paragraph("Zebra confidential details."), linkTo(`/p/${guide}`)]);
-      const linked = await save(bob, bobs, [paragraph("Zebra notes from Bob."), linkTo(`/p/${encodeURIComponent(slug)}`), linkTo(`/p/${bobs}`)]);
+      const byId = ok(await erin(`${api}/pages/${guide}`));
+      const slug = byId.page.slug as string;
+      const bySlug = (value: string, base = api) => `${base}/pages/by-slug/${encodeURIComponent(value)}`;
+      assert.deepEqual(ok(await erin(bySlug(slug))), byId);
+      const privatePage = ok(await alice(`${api}/pages/${hidden}`)).page;
+      assert.equal(ok(await bob(bySlug(privatePage.slug))).page.id, hidden);
+      const inaccessible = await erin(bySlug(privatePage.slug));
+      assert.equal(inaccessible.status, 404);
+      assert.deepEqual(inaccessible, await erin(bySlug("missing-page")));
+      assert.equal((await dave(bySlug(slug, `/api/companies/${d.companyId}`))).status, 404);
+      const archivedPage = await store.db.query.pages.findFirst({ where: eq(schema.pages.id, archived) });
+      assert.equal((await alice(bySlug(archivedPage!.slug))).status, 404);
+      await save(alice, hidden, [paragraph("Zebra confidential details."), linkTo(`${origin}/p/${guide}`)]);
+      const absolute = linkTo(`${origin}/p/${encodeURIComponent(slug)}?view=summary#part`);
+      const linked = await save(bob, bobs, [paragraph("Zebra notes from Bob."), absolute,
+        linkTo(`${origin}/p/${bobs}`), linkTo(`${origin}/p/${otherCompany}`)]);
       const erinLinks = ok(await erin(`${api}/pages/${guide}/backlinks`));
       assert.deepEqual(erinLinks.pages.map((row: any) => row.id), [bobs]);
       assert.equal(leaks(erinLinks), false);
@@ -148,13 +173,32 @@ test("knowledge: search, tags, links, templates and review follow page permissio
       assert.equal((await dave(`${api}/pages/${guide}/backlinks`)).status, 404);
       // Self links are not stored.
       assert.equal(await store.db.$count(schema.pageLinks, and(eq(schema.pageLinks.sourceId, bobs), eq(schema.pageLinks.targetId, bobs))), 0);
+      assert.equal(await store.db.$count(schema.pageLinks, eq(schema.pageLinks.targetId, otherCompany)), 0);
+      // An absolute slug and a relative ID resolve to the same page pair.
+      await save(bob, bobs, [paragraph("Zebra notes from Bob."), absolute, tableLinkTo(`/p/${guide}#duplicate`)]);
+      assert.deepEqual(ok(await erin(`${api}/pages/${guide}/backlinks`)).pages.map((row: any) => row.id), [bobs]);
+      await save(bob, bobs, [tableLinkTo(`${origin}/p/${opsPage}?view=summary#cell`)]);
+      assert.deepEqual(ok(await erin(`${api}/pages/${guide}/backlinks`)).pages, []);
+      assert.deepEqual(ok(await erin(`${api}/pages/${opsPage}/backlinks`)).pages.map((row: any) => row.id), [bobs]);
       // Removing the link removes the backlink; restoring the old revision brings it back.
       await save(bob, bobs, [paragraph("Zebra notes from Bob, no links.")]);
       assert.deepEqual(ok(await erin(`${api}/pages/${guide}/backlinks`)).pages, []);
+      assert.deepEqual(ok(await erin(`${api}/pages/${opsPage}/backlinks`)).pages, []);
       assert.equal(ok(await erin(`${api}/search?q=no links`)).total, 1);
       ok(await bob(`${api}/pages/${bobs}/revisions/${linked}/restore`, "POST"));
       assert.deepEqual(ok(await erin(`${api}/pages/${guide}/backlinks`)).pages.map((row: any) => row.id), [bobs]);
       assert.equal(ok(await erin(`${api}/search?q=no links`)).total, 0);
+
+      // Simulate legacy pages saved with no index entry for their full URLs.
+      await store.db.delete(schema.pageLinks).where(eq(schema.pageLinks.targetId, guide));
+      const before = ok(await bob(`${api}/pages/${bobs}`)).page;
+      assert.deepEqual(ok(await erin(`${api}/pages/${guide}/backlinks`)).pages, []);
+      await rebuildLinks(store.db, origin);
+      await rebuildLinks(store.db, origin);
+      assert.deepEqual(ok(await erin(`${api}/pages/${guide}/backlinks`)).pages.map((row: any) => row.id), [bobs]);
+      assert.deepEqual(ok(await bob(`${api}/pages/${guide}/backlinks`)).pages.map((row: any) => row.id).sort(), [bobs, hidden].sort());
+      const after = ok(await bob(`${api}/pages/${bobs}`)).page;
+      assert.deepEqual([after.content, after.revision, after.updatedAt], [before.content, before.revision, before.updatedAt]);
     });
 
     await context.test("templates create valid, searchable content", async () => {
@@ -283,6 +327,35 @@ test("knowledge: search, tags, links, templates and review follow page permissio
       assert.notEqual(after[0].readAt, null);
       assert.equal(await dueFor(b.userId), 1);
       assert.deepEqual(ok(await bob(`${api}/review-due?mine=1`)).pages, []);
+    });
+
+    await context.test("backlinks honor the workspace chosen by full and relative page URLs", async () => {
+      const otherApi = `/api/companies/${d.companyId}`;
+      const sharedSlug = ok(await erin(`${api}/pages/${opsPage}`)).page.slug as string;
+      await store.db.update(schema.pages).set({ slug: sharedSlug }).where(eq(schema.pages.id, otherCompany));
+      assert.equal(ok(await dave(`${otherApi}/pages/by-slug/${sharedSlug}`)).page.id, otherCompany);
+      const source = await createPage(alice, api, "Directory", "Workspace references");
+      const localBacklinks = async () => ok(await erin(`${api}/pages/${opsPage}/backlinks`)).pages.map((row: { id: string }) => row.id);
+      const otherBacklinks = async () => ok(await dave(`${otherApi}/pages/${otherCompany}/backlinks`)).pages;
+      const href = (companyId: string) => `/p/${sharedSlug}?view=summary&company=${encodeURIComponent(companyId)}#cell`;
+
+      const crossWorkspace = await save(alice, source, [linkTo(origin + href(d.companyId)), linkTo(href(d.companyId))]);
+      assert.deepEqual(await localBacklinks(), []);
+      assert.deepEqual(await otherBacklinks(), []);
+
+      await save(alice, source, [linkTo(origin + href(a.companyId))]);
+      assert.deepEqual(await localBacklinks(), [source]);
+      await save(alice, source, [linkTo(origin + href(a.companyId)), linkTo(href(a.companyId))]);
+      assert.deepEqual(await localBacklinks(), [source]);
+      assert.deepEqual(await otherBacklinks(), []);
+
+      ok(await alice(`${api}/pages/${source}/revisions/${crossWorkspace}/restore`, "POST"));
+      assert.deepEqual(await localBacklinks(), []);
+      // Simulate a stale row from an index that ignored the workspace selector.
+      await store.db.insert(schema.pageLinks).values({ companyId: a.companyId, sourceId: source, targetId: opsPage });
+      await rebuildLinks(store.db, origin);
+      assert.deepEqual(await localBacklinks(), []);
+      assert.deepEqual(await otherBacklinks(), []);
     });
   } finally {
     await store.close();

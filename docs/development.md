@@ -37,6 +37,18 @@ before changing page inheritance, archived-tree access, memberships, uploads or
 public snapshot behavior. See [backup and restore](BACKUP_RESTORE.md) before
 handling real data. Tests and image checks are not a backup/recovery drill.
 
+## Rebuild backlinks
+
+To index links in pages saved before same-origin URLs were supported, run
+`node --env-file-if-exists=.env.local server/rebuild-backlinks.ts` with
+`APP_URL` set to the application's public origin. For PostgreSQL, use the
+already migrated app database and set `NODE_ENV=production`. In the published
+image, run `sh .neander/entrypoint.sh server/rebuild-backlinks.ts` with the
+normal runtime bindings.
+
+The command can be repeated and only replaces derived backlink rows. It leaves
+page content, revisions and permissions intact.
+
 ## Interface framework
 
 Gather keeps its recorded design pack: the Notion-inspired document workspace

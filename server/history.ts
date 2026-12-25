@@ -11,7 +11,7 @@ import { syncLinks } from "./links.ts";
 // POST pages/:id/revisions/:n/restore — editors only. The old content goes through the same sanitizer as a save and
 // becomes a NEW revision on top of the current one; no history row is ever changed or deleted.
 // Inline comment anchors are recomputed, so comments detached by later edits re-attach when their text comes back.
-export async function restoreRevision({ db, companyId, userId }: RouteContext, pageId: string, value: string | undefined) {
+export async function restoreRevision({ db, companyId, userId }: RouteContext, pageId: string, value: string | undefined, origin: string) {
   return db.transaction(async tx => {
     await pageAccess(tx, companyId, userId, pageId, "editor");
     const number = Number(value);
@@ -26,7 +26,7 @@ export async function restoreRevision({ db, companyId, userId }: RouteContext, p
     await tx.insert(pageRevisions).values({ companyId, pageId, revision, content, authorId: userId });
     await recordActivity(tx, companyId, pageId, userId, "restored_revision", `Restored revision ${number} as revision ${revision}`);
     await refreshAnchors(tx, companyId, pageId, content);
-    await syncLinks(tx, companyId, pageId, content);
+    await syncLinks(tx, companyId, pageId, content, origin);
     return json({ revision, restoredFrom: number, content });
   });
 }
