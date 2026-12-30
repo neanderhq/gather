@@ -27,20 +27,22 @@ async function main() {
       await client.query("INSERT INTO auth_accounts (id,account_id,provider_id,user_id,password) VALUES ($1,$2,'credential',$2,$3)", [randomUUID(), person.id, await hashPassword(password)]);
       await client.query("INSERT INTO memberships (company_id,user_id,role,status) VALUES ($1,$2,$3,'active')", [demo.companyId, person.id, person.role]);
     }
-    for (const space of demo.spaces) await client.query("INSERT INTO spaces (id,company_id,name,created_by) VALUES ($1,$2,$3,$4)", [space.id, demo.companyId, space.name, demo.users[0].id]);
     await client.query("INSERT INTO groups (id,company_id,name) VALUES ($1,$2,'Product team')", [demo.groupId, demo.companyId]);
     for (const person of demo.users.slice(0,2)) await client.query("INSERT INTO group_members (company_id,group_id,user_id) VALUES ($1,$2,$3)", [demo.companyId, demo.groupId, person.id]);
-    for (const [index, page] of fixturePages.entries()) {
+    // Main pages first: a page can only be written below one that is there. The order in the side panel is the order of the list.
+    const depth = page => page.parent ? 1 + depth(fixturePages.find(item => item.id === page.parent)) : 0;
+    for (const [index, page] of [...fixturePages.entries()].sort((a, b) => depth(a[1]) - depth(b[1]))) {
       const content = sanitizeContent(page.content), owner = demo.users[page.owner ?? 0].id;
-      await client.query("INSERT INTO pages (id,company_id,space_id,parent_id,owner_id,title,slug,position,inherits,content,revision,search_text) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,1,$11)",
-        [page.id,demo.companyId,demo.spaces[page.space].id,page.parent ?? null,owner,page.title,page.slug,index,!page.restricted,JSON.stringify(content),blockTexts(content).map(b=>b.text).join("\n")]);
+      await client.query("INSERT INTO pages (id,company_id,icon,parent_id,owner_id,title,slug,position,inherits,content,revision,search_text) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,1,$11)",
+        [page.id,demo.companyId,page.icon,page.parent ?? null,owner,page.title,page.slug,index,!page.restricted,JSON.stringify(content),blockTexts(content).map(b=>b.text).join("\n")]);
       await client.query("INSERT INTO page_revisions (company_id,page_id,revision,content,author_id) VALUES ($1,$2,1,$3,$4)", [demo.companyId,page.id,JSON.stringify(content),owner]);
       await client.query("INSERT INTO page_activity (id,company_id,page_id,actor_id,action,detail) VALUES ($1,$2,$3,$4,'created','Fictional template document')", [randomUUID(),demo.companyId,page.id,owner]);
       for (const tag of page.tags) await client.query("INSERT INTO page_tags (company_id,page_id,tag) VALUES ($1,$2,$3)", [demo.companyId,page.id,tag]);
       if (page.restricted) for (const person of demo.users.slice(0,2)) await client.query("INSERT INTO page_grants (id,company_id,page_id,principal_type,principal_id,role) VALUES ($1,$2,$3,'user',$4,'editor')", [randomUUID(),demo.companyId,page.id,person.id]);
     }
     const welcome = fixturePages[0].id;
-    await client.query("INSERT INTO page_links (company_id,source_id,target_id) VALUES ($1,$2,$3)", [demo.companyId,welcome,fixturePages[1].id]);
+    for (const page of fixturePages) for (const target of new Set([...JSON.stringify(page.content).matchAll(/"\/p\/([0-9a-f-]{36})/g)].map(match => match[1])))
+      await client.query("INSERT INTO page_links (company_id,source_id,target_id) VALUES ($1,$2,$3)", [demo.companyId,page.id,target]);
     await client.query("INSERT INTO page_favorites (company_id,user_id,page_id) VALUES ($1,$2,$3)", [demo.companyId,demo.users[0].id,welcome]);
     await client.query("INSERT INTO comment_threads (id,company_id,page_id,kind,created_by) VALUES ($1,$2,$3,'page',$4)", [demo.threadId,demo.companyId,welcome,demo.users[1].id]);
     await client.query("INSERT INTO comment_messages (id,company_id,thread_id,author_id,body) VALUES ($1,$2,$3,$4,$5)", [randomUUID(),demo.companyId,demo.threadId,demo.users[1].id,"Welcome! Keep this handbook current and leave a comment when something needs a review."]);
@@ -48,7 +50,7 @@ async function main() {
     await client.query("INSERT INTO invitations (id,company_id,email,token_hash,role,invited_by,expires_at) VALUES ($1,$2,'teammate@pages.test',$3,'editor',$4,NOW()+INTERVAL '48 hours')", [randomUUID(),demo.companyId,createHash('sha256').update(randomBytes(32)).digest('hex'),demo.users[0].id]);
     await client.query("INSERT INTO audit_events (id,company_id,actor,action,target) VALUES ($1,$2,$3,'company.created',$3)", [randomUUID(),demo.companyId,demo.users[0].id]);
     await client.query("COMMIT");
-    console.info("Initialized fictional Gather workspace: 3 roles, 2 spaces, 7 documents, discussion and in-app notification. Use your generated DEMO_PASSWORD.");
+    console.info("Initialized fictional Gather workspace: 3 roles, 9 documents, discussion and in-app notification. Use your generated DEMO_PASSWORD.");
   } catch (error) {
     await client.query("ROLLBACK");
     throw error;

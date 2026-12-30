@@ -123,6 +123,6 @@ export async function reviewDueRoute({ db, request, companyId, userId }: RouteCo
   const roles = await visibleRoles(db, companyId, userId);
   const names = await memberNames(db, companyId);
   const rows = (await duePages(db, companyId, mine ? userId : undefined)).filter(row => roles.has(row.page.id)).slice(0, 200);
-  return json({ pages: rows.map(({ page, state, dueAt }) => ({ id: page.id, title: page.title, slug: page.slug, spaceId: page.spaceId, ownerId: page.ownerId,
+  return json({ pages: rows.map(({ page, state, dueAt }) => ({ id: page.id, title: page.title, icon: page.icon, slug: page.slug, ownerId: page.ownerId,
     ownerName: names.get(page.ownerId) ?? "Former member", reviewIntervalDays: page.reviewIntervalDays, lastReviewedAt: page.lastReviewedAt, state, dueAt })) });
 }

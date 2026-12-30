@@ -8,7 +8,7 @@ import { createApp } from "../server/app.ts";
 import { openDatabase } from "../server/database.ts";
 import * as schema from "../server/schema.ts";
 
-test("sharing: page and space management, safe summaries and acknowledged audience changes", async context => {
+test("sharing: page management, safe summaries and acknowledged audience changes", async context => {
   const dir = await mkdtemp(join(tmpdir(), "wiki-sharing-"));
   const store = await openDatabase("memory://");
   context.after(async () => { await store.close(); await rm(dir, { recursive: true, force: true }); });
@@ -28,14 +28,13 @@ test("sharing: page and space management, safe summaries and acknowledged audien
   const admin = await member("ShareAdmin"), editor = await member("ShareEditor"), viewer = await member("ShareViewer"), external = await member("ShareExternal");
   const companyId = admin.companyId, base = `/api/companies/${companyId}`;
   await store.db.insert(schema.memberships).values([{ companyId, userId: editor.id, role: "editor" }, { companyId, userId: viewer.id, role: "viewer" }]);
-  const groupId = randomUUID(), spaceId = randomUUID();
+  const groupId = randomUUID();
   await store.db.insert(schema.groups).values({ id: groupId, companyId, name: "Sharing team" });
   await store.db.insert(schema.groupMembers).values({ companyId, groupId, userId: editor.id });
-  await store.db.insert(schema.spaces).values({ id: spaceId, companyId, name: "Sharing space", createdBy: admin.id });
   const userGrant = (principalId: string, role = "editor") => ({ principalType: "user", principalId, role });
   const groupGrant = (role = "editor") => ({ principalType: "group", principalId: groupId, role });
-  async function create(title: string, parentId?: string, space?: string) {
-    const result = await admin.request(`${base}/pages`, "POST", { title, parentId, spaceId: space });
+  async function create(title: string, parentId?: string) {
+    const result = await admin.request(`${base}/pages`, "POST", { title, parentId });
     assert.equal(result.status, 200, JSON.stringify(result.data)); return result.data.id as string;
   }
   async function setPage(id: string, grants: unknown[], extra = {}) {
@@ -82,40 +81,36 @@ test("sharing: page and space management, safe summaries and acknowledged audien
       assert.equal((await admin.request(`${base}/pages/${locked}`)).status, 200);
     }
   });
-  await context.test("space management preserves existing authorization and empty-list workspace defaults", async () => {
-    const route = `${base}/spaces/${spaceId}/grants`;
-    assert.equal((await admin.request(route)).data.workspaceRole, "admin");
-    assert.equal((await admin.request(route, "PUT", { grants: [groupGrant()] })).status, 200);
+  await context.test("a main page for a team: limits, reopening and pages below it with their own list", async () => {
+    const team = await create("Sharing team area"), route = `${base}/pages/${team}/grants`, limit = (grants: unknown[], extra = {}) => ({ inherits: false, grants, ...extra });
+    assert.equal((await admin.request(route, "PUT", limit([groupGrant()], { confirmSelfLockout: true }))).status, 200);
     const restrictedAdmin = (await admin.request(route)).data;
-    assert.equal(restrictedAdmin.workspaceRole, "admin");
-    assert.equal(restrictedAdmin.role, "editor");
-    assert.equal(restrictedAdmin.canManage, true);
-    assert.equal((await admin.request(route, "PUT", { grants: [] })).status, 200);
-    assert.equal((await editor.request(route)).data.canManage, false);
-    assert.equal((await editor.request(route, "PUT", { grants: [groupGrant()] })).status, 403);
-    assert.equal((await admin.request(route, "PUT", { grants: [userGrant(admin.id), groupGrant(), userGrant(viewer.id, "commenter")] })).status, 200);
+    assert.equal(restrictedAdmin.workspaceRole, "admin"); assert.equal(restrictedAdmin.role, "editor"); assert.equal(restrictedAdmin.canManage, true);
+    assert.equal((await admin.request(route, "PUT", { inherits: true, grants: [] })).status, 200);
+    assert.equal((await viewer.request(route)).data.inherited.workspaceAccess, true);
+    assert.equal((await admin.request(route, "PUT", limit([userGrant(admin.id), groupGrant(), userGrant(viewer.id, "commenter")]))).status, 200);
     assert.equal((await editor.request(route)).data.canManage, true);
     assert.equal((await viewer.request(route)).data.role, "viewer");
-    assert.equal((await viewer.request(route, "PUT", { grants: [] })).status, 403);
+    assert.equal((await viewer.request(route, "PUT", { inherits: true, grants: [] })).status, 403);
     assert.equal((await external.request(route)).status, 404);
-    assert.equal((await admin.request(route, "PUT", { grants: [userGrant(external.id)] })).status, 400);
-    const independentlyShared = await create("Separately shared space page", undefined, spaceId);
+    assert.equal((await admin.request(route, "PUT", limit([userGrant(external.id)]))).status, 400);
+    const independentlyShared = await create("Separately shared page", team);
     await setPage(independentlyShared, [userGrant(admin.id), groupGrant()]);
-    assert.equal((await admin.request(route, "PUT", { grants: [userGrant(admin.id), groupGrant("viewer")] })).status, 200);
-    const readOnlySpace = (await editor.request(`${base}/pages/${independentlyShared}/grants`)).data;
-    assert.equal(readOnlySpace.canManage, true); assert.equal(readOnlySpace.inherited.source, "Team space: Sharing space");
-    assert.equal(readOnlySpace.inherited.entriesVisible, false); assert.deepEqual(readOnlySpace.inherited.grants, [], "editing a page does not disclose a read-only space's grants");
-    assert.equal((await admin.request(route, "PUT", { grants: [userGrant(admin.id), groupGrant()] })).status, 200);
-    assert.equal((await editor.request(route, "PUT", { grants: [userGrant(admin.id)] })).status, 409);
-    assert.equal((await editor.request(route, "PUT", { grants: [userGrant(admin.id)], confirmSelfLockout: true })).status, 200);
+    assert.equal((await admin.request(route, "PUT", limit([userGrant(admin.id), groupGrant("viewer")]))).status, 200);
+    const readOnly = (await editor.request(`${base}/pages/${independentlyShared}/grants`)).data;
+    assert.equal(readOnly.canManage, true); assert.equal(readOnly.inherited.source, "Page: Sharing team area");
+    assert.equal(readOnly.inherited.entriesVisible, false); assert.deepEqual(readOnly.inherited.grants, [], "editing a page does not disclose the list of a page one only reads");
+    assert.equal((await admin.request(route, "PUT", limit([userGrant(admin.id), groupGrant()]))).status, 200);
+    assert.equal((await editor.request(route, "PUT", limit([userGrant(admin.id)]))).status, 409);
+    assert.equal((await editor.request(route, "PUT", limit([userGrant(admin.id)], { confirmSelfLockout: true }))).status, 200);
     assert.equal((await editor.request(route)).status, 404);
-    assert.equal((await editor.request(`${base}/pages/${independentlyShared}`)).status, 200, "explicit pages may admit members excluded from their space");
+    const opened = await editor.request(`${base}/pages/${independentlyShared}`);
+    assert.equal(opened.status, 200, "a page with its own list may admit people excluded from the page above");
+    assert.doesNotMatch(JSON.stringify(opened.data), /Sharing team area/, "without the name of the page above");
+    const shown = (await editor.request(`${base}/pages`)).data.pages.find((item: any) => item.id === independentlyShared);
+    assert.deepEqual([shown.parentId, shown.outside], [null, true], "it stands at the top of their list");
     const inherited = (await editor.request(`${base}/pages/${independentlyShared}/grants`)).data.inherited;
-    assert.equal(inherited.entriesVisible, false); assert.deepEqual(inherited.grants, []);
-    assert.equal((await admin.request(route, "PUT", { grants: [] })).status, 200);
-    assert.equal((await viewer.request(route)).data.workspaceAccess, true);
-    const spacePage = await create("Space inherited", undefined, spaceId);
-    assert.equal((await admin.request(`${base}/pages/${spacePage}/grants`)).data.inherited.source, "Team space: Sharing space");
+    assert.equal(inherited.source, "An inaccessible ancestor"); assert.equal(inherited.entriesVisible, false); assert.deepEqual(inherited.grants, []);
   });
   await context.test("moves compare every audience role, require acknowledgement and reject stale previews", async () => {
     await setPage(root, [userGrant(admin.id), groupGrant("viewer")]);
@@ -125,8 +120,8 @@ test("sharing: page and space management, safe summaries and acknowledged audien
     const moving = await create("Moving inherited", root), descendant = await create("Moving descendant", moving);
     const override = await create("Preserved override", moving);
     await setPage(override, [userGrant(admin.id), groupGrant()]);
-    const route = `${base}/pages/${moving}`, target = { parentId: destination, spaceId: null };
-    assert.equal((await admin.request(`${route}/move-impact`, "POST", { parentId: equivalent, spaceId: null })).data.changed, false, "different user/group entries with identical effective roles do not warn");
+    const route = `${base}/pages/${moving}`, target = { parentId: destination };
+    assert.equal((await admin.request(`${route}/move-impact`, "POST", { parentId: equivalent })).data.changed, false, "different user/group entries with identical effective roles do not warn");
     const preview = await admin.request(`${route}/move-impact`, "POST", target);
     assert.equal(preview.status, 200); assert.equal(preview.data.changed, true, "mover remains editor but another member changes roles");
     assert.deepEqual(Object.keys(preview.data).sort(), ["changed", "token"]);
@@ -140,33 +135,32 @@ test("sharing: page and space management, safe summaries and acknowledged audien
     assert.equal((await editor.request(`${base}/pages/${override}`)).data.page.role, "editor");
     assert.equal((await admin.request(`${route}/move-impact`, "POST", target)).data.changed, false);
     assert.equal((await admin.request(`${route}/move`, "POST", target)).status, 200, "same-parent reorder needs no warning");
-    const explicitPreview = (await admin.request(`${base}/pages/${override}/move-impact`, "POST", { parentId: root, spaceId: null })).data;
+    const explicitPreview = (await admin.request(`${base}/pages/${override}/move-impact`, "POST", { parentId: root })).data;
     assert.equal(explicitPreview.changed, false, "explicit override is unchanged by moving");
     const hidden = await create("Hidden destination");
     await setPage(hidden, [groupGrant()], { confirmSelfLockout: true });
-    assert.equal((await admin.request(`${route}/move-impact`, "POST", { parentId: hidden, spaceId: null })).status, 200, "active admins retain destination access");
+    assert.equal((await admin.request(`${route}/move-impact`, "POST", { parentId: hidden })).status, 200, "active admins retain destination access");
     assert.equal((await external.request(`${route}/move-impact`, "POST", target)).status, 404);
     assert.equal((await viewer.request(`${route}/move-impact`, "POST", target)).status, 404);
   });
-  await context.test("cross-space moves update descendants, preserve overrides and recheck group membership", async () => {
-    const moving = await create("Cross-space inherited"), descendant = await create("Cross-space descendant", moving), override = await create("Cross-space override", moving);
+  await context.test("moves to another main page carry descendants, preserve overrides and recheck group membership", async () => {
+    const moving = await create("Between areas inherited"), descendant = await create("Between areas descendant", moving), override = await create("Between areas override", moving);
     await setPage(override, [userGrant(admin.id), groupGrant()]);
-    const spaceRoute = `${base}/spaces/${spaceId}/grants`;
-    assert.equal((await admin.request(spaceRoute, "PUT", { grants: [userGrant(admin.id), groupGrant("viewer")] })).status, 200);
-    const route = `${base}/pages/${moving}`, target = { parentId: null, spaceId };
+    const area = await create("Limited area"); await setPage(area, [userGrant(admin.id), groupGrant("viewer")]);
+    const route = `${base}/pages/${moving}`, target = { parentId: area };
     const preview = (await admin.request(`${route}/move-impact`, "POST", target)).data;
     assert.equal(preview.changed, true);
     assert.equal((await admin.request(`${route}/move`, "POST", target)).status, 409);
-    assert.equal((await admin.request(route)).data.page.spaceId, null, "unacknowledged moves leave the source unchanged");
+    assert.equal((await admin.request(route)).data.page.parentId, null, "unacknowledged moves leave the source unchanged");
     const membershipRoute = `${base}/groups/${groupId}/members/${editor.id}`;
     assert.equal((await admin.request(membershipRoute, "DELETE")).status, 200);
     assert.equal((await admin.request(`${route}/move`, "POST", { ...target, accessAcknowledgement: preview.token })).status, 409, "group membership changes invalidate the reviewed audience");
     assert.equal((await admin.request(membershipRoute, "POST")).status, 200);
     const fresh = (await admin.request(`${route}/move-impact`, "POST", target)).data;
     assert.equal((await admin.request(`${route}/move`, "POST", { ...target, accessAcknowledgement: fresh.token })).status, 200);
-    for (const pageId of [moving, descendant, override]) assert.equal((await admin.request(`${base}/pages/${pageId}`)).data.page.spaceId, spaceId);
+    assert.equal((await admin.request(route)).data.page.parentId, area);
     assert.equal((await editor.request(`${base}/pages/${descendant}`)).data.page.role, "viewer");
-    assert.equal((await editor.request(`${base}/pages/${override}`)).data.page.role, "editor", "explicit grants survive a cross-space move");
+    assert.equal((await editor.request(`${base}/pages/${override}`)).data.page.role, "editor", "explicit grants survive the move");
     assert.equal((await viewer.request(`${base}/pages/${moving}`)).status, 404, "members excluded from the destination lose inherited access");
   });
 });

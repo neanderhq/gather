@@ -58,11 +58,11 @@ export type Thread = {
 };
 export type RevisionRow = { revision: number; authorId: string; authorName: string; createdAt: string };
 export type ActivityRow = { id: string; action: string; detail: string | null; count: number; actorId: string; actorName: string; createdAt: string; updatedAt: string };
-export type LinkedPage = { id: string; title: string; slug: string; spaceId: string | null };
-export type SearchResult = LinkedPage & { spaceName: string | null; ownerId: string; ownerName: string; updatedAt: string; tags: string[]; snippet: string };
-export type Notification = { id: string; kind: "mention" | "comment" | "access" | "review_due"; pageId: string | null; pageTitle: string | null; threadId: string | null; actorId: string | null; actorName: string | null; createdAt: string; readAt: string | null; emailStatus: ManagedEmailStatus | "not_applicable" | "pending" | "sending" | "sent" | "failed" | "unavailable"; emailError: string | null };
+export type LinkedPage = { id: string; title: string; icon: string | null; slug: string };
+export type SearchResult = LinkedPage & { ownerId: string; ownerName: string; updatedAt: string; tags: string[]; snippet: string };
+export type Notification = { id: string; kind: "mention" | "comment" | "access" | "review_due"; pageId: string | null; pageTitle: string | null; pageIcon: string | null; threadId: string | null; actorId: string | null; actorName: string | null; createdAt: string; readAt: string | null; emailStatus: ManagedEmailStatus | "not_applicable" | "pending" | "sending" | "sent" | "failed" | "unavailable"; emailError: string | null };
 export type ReviewDuePage = LinkedPage & { ownerId: string; ownerName: string; reviewIntervalDays: number | null; lastReviewedAt: string | null; state: "stale"; dueAt: string };
-export type SearchFilters = { q?: string; ownerId?: string; spaceId?: string; tag?: string; updatedAfter?: string; updatedBefore?: string };
+export type SearchFilters = { q?: string; ownerId?: string; tag?: string; updatedAfter?: string; updatedBefore?: string };
 export type AuditEvent = { id: string; actorId: string; actorName: string; action: string; target: string; targetLabel: string | null; timestamp: string };
 
 export function collabApi(companyId: string) {
@@ -87,12 +87,14 @@ export function collabApi(companyId: string) {
     backlinks: (id: string) => api<{ pages: LinkedPage[] }>(`${page(id)}/backlinks`),
     pageTags: (id: string) => api<{ tags: string[] }>(`${page(id)}/tags`),
     updateTags: (id: string, tags: string[]) => api<{ tags: string[] }>(`${page(id)}/tags`, "PUT", { tags }),
-    search: (filters: SearchFilters, limit = 50) => {
-      const params = new URLSearchParams({ limit: String(limit) });
+    search: (filters: SearchFilters, limit = 50, offset = 0) => {
+      const params = new URLSearchParams({ limit: String(limit), ...(offset ? { offset: String(offset) } : {}) });
       for (const [key, value] of Object.entries(filters)) if (value) params.set(key, value);
       return api<{ results: SearchResult[]; total: number }>(`${base}/search?${params}`);
     },
     tags: () => api<{ tags: { tag: string; count: number }[] }>(`${base}/tags`),
+    renameTag: (tag: string, name: string) => api<{ ok: true }>(`${base}/tags/${apiPathSegment(tag)}`, "PATCH", { name }),
+    removeTag: (tag: string) => api<{ ok: true }>(`${base}/tags/${apiPathSegment(tag)}`, "DELETE", {}),
     reviewDue: (mine = false) => api<{ pages: ReviewDuePage[] }>(`${base}/review-due${mine ? "?mine=1" : ""}`),
     notifications: () => api<{ notifications: Notification[]; unread: number }>(`${base}/notifications`),
     auditLog: (offset = 0, limit = 25) => api<{ events: AuditEvent[]; total: number; limit: number; offset: number }>(`${base}/audit-log?${new URLSearchParams({ offset: String(offset), limit: String(limit) })}`),
@@ -107,5 +109,5 @@ export type CollabApi = ReturnType<typeof collabApi>;
 export function when(value: string | null | undefined) {
   if (!value) return "";
   const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? "" : date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+  return Number.isNaN(date.getTime()) ? "" : `${date.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}, ${date.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}`;
 }

@@ -76,12 +76,10 @@ test("knowledge: search, tags, links, templates and review follow page permissio
     return ok(await request(`${api}/pages/${id}/content`, "PUT", { baseRevision: page.revision, content })).revision as number;
   }
 
-  // Open pages: one by Alice in the company space, one by Bob, one in a team space.
+  // Open pages: one by Alice in the company space, one by Bob, one below another page.
   const guide = await createPage(alice, api, "Zebra guide", "How the zebra crossing procedure works for everyone.");
   const bobs = await createPage(bob, api, "Bob notes", "Zebra notes from Bob.");
-  const spaceId = "space-ops";
-  await store.db.insert(schema.spaces).values({ id: spaceId, companyId: a.companyId, name: "Operations", createdBy: a.userId });
-  const opsPage = await createPage(alice, api, "Ops runbook", "Zebra steps for operations.", { spaceId });
+  const opsPage = await createPage(alice, api, "Ops runbook", "Zebra steps for operations.", { parentId: guide, icon: "🦓" });
   // Restricted page: Bob (viewer) and Alice (explicit editor). Matching title and body.
   const hidden = await createPage(alice, api, "Zebra secret plan", "Zebra confidential details.");
   ok(await alice(`${api}/pages/${hidden}/grants`, "PUT", { inherits: false, grants: [{ principalType: "user", principalId: a.userId, role: "editor" }, { principalType: "user", principalId: b.userId, role: "viewer" }] }));
@@ -115,19 +113,18 @@ test("knowledge: search, tags, links, templates and review follow page permissio
       // Result shape and validation.
       const row = erinResult.results.find((item: any) => item.id === guide);
       assert.equal(row.ownerName, "Alice");
-      assert.equal(row.spaceId, null);
+      assert.equal(row.icon, null);
+      assert.equal(erinResult.results.find((item: any) => item.id === opsPage).icon, "🦓");
       assert.match(row.snippet, /zebra crossing/);
       assert.equal((await erin(`${api}/search?q=zebra&limit=51`)).status, 400);
       assert.equal(ok(await erin(`${api}/search?q=zebra&limit=1`)).results.length, 1);
       assert.equal(ok(await erin(`${api}/search?q=ZEBRA%25`)).total, 0);
     });
 
-    await context.test("filters: owner, space, tag and updated date", async () => {
+    await context.test("filters: owner, tag and updated date", async () => {
       assert.deepEqual(ok(await erin(`${api}/search?q=zebra&ownerId=${b.userId}`)).results.map((row: any) => row.id), [bobs]);
-      assert.deepEqual(ok(await erin(`${api}/search?spaceId=${spaceId}`)).results.map((row: any) => row.id), [opsPage]);
-      const company = ok(await erin(`${api}/search?q=zebra&spaceId=company`)).results.map((row: any) => row.id);
-      assert.deepEqual(company.sort(), [guide, bobs].sort());
-      assert.equal(ok(await erin(`${api}/search?spaceId=${spaceId}`)).results[0].spaceName, "Operations");
+      // A saved address from the time of the team spaces still works; what it said about a space no longer counts.
+      assert.deepEqual(ok(await erin(`${api}/search?q=zebra&spaceId=space-ops`)).results.map((row: any) => row.id).sort(), [guide, bobs, opsPage].sort());
       // Tags: editors set them, they are normalized, and the tag list only counts accessible pages.
       assert.deepEqual(ok(await erin(`${api}/pages/${guide}/tags`, "PUT", { tags: ["Onboarding", " onboarding ", "Safety"] })).tags, ["onboarding", "safety"]);
       ok(await bob(`${api}/pages/${bobs}/tags`, "PUT", { tags: ["safety"] }));
@@ -231,7 +228,8 @@ test("knowledge: search, tags, links, templates and review follow page permissio
         const created = ok(await alice(`${api}/pages`, "POST", { parentId: opsPage, templateId }));
         const page = ok(await alice(`${api}/pages/${created.id}`)).page;
         assert.equal(page.parentId, opsPage);
-        assert.equal(page.spaceId, spaceId);
+        assert.equal("spaceId" in page, false);
+        assert.equal(page.icon, { handbook: "📘", sop: "icon:checklist:blue", "meeting-notes": "📝" }[templateId]);
         assert.equal(page.inherits, true);
       }
       const target = ok(await alice(`${api}/pages`, "POST", { templateId: "meeting-notes", title: "Tools workflow target" })).id;

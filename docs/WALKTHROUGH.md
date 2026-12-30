@@ -2,7 +2,7 @@
 
 1. Start the app using the README and sign in to a fictional seeded workspace,
    or create your own independent workspace with **Create a workspace**.
-2. Browse team spaces and the page tree. Open a page, edit rich content as an
+2. Browse the page tree. Give a page an icon. Open a page, edit rich content as an
    Admin/Editor, and wait for **Saved** before switching pages.
 3. Add a subpage or table, upload an allowed attachment and review history.
    Viewers may read permitted content but do not gain edit/comment access.

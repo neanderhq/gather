@@ -1,7 +1,7 @@
 # Neander Team Wiki
 
 An open-source team wiki inspired by Notion. Write rich pages, organize them in a
-page tree and team spaces, and keep your team's knowledge, discussion and review
+page tree, and keep your team's knowledge, discussion and review
 history together.
 
 Neander Team Wiki is a [Neander](https://neander.ai) template application. Use its source to
@@ -13,8 +13,8 @@ MIT-licensed and independent of Notion.
 ## What is included
 
 - A BlockNote editor with rich text, tables, nested pages and private attachments.
-- Company workspaces, team spaces and Admin, Editor and Viewer roles.
-- Page/space access grants, groups and inherited permissions enforced on the server.
+- Company workspaces and Admin, Editor and Viewer roles.
+- Page access grants, groups and inherited permissions enforced on the server.
 - Inline and page discussions, mentions, notifications, search and review reminders.
 - Version history, duplication, archive/restore and Markdown import/export.
 - Explicit public page snapshots and browser Save as PDF; later private edits do

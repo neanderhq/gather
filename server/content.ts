@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { fail } from "./http.ts";
 import { blockTexts } from "./anchors.ts";
 import { safeLink } from "./link-url.ts";
+import { cleanIcon } from "./page-icon.ts";
 
 export { safeLink } from "./link-url.ts";
 
@@ -190,6 +191,12 @@ export function markdownImportTitle(markdown: string, fallback: string): string 
   return fallback;
 }
 
+// An emoji in front of the title is the page's icon, the way it is exported.
+export function markdownImportIcon(title: string): { icon: string | null; title: string } {
+  const [first, ...rest] = title.split(" "), icon = rest.length ? cleanIcon(first) : null;
+  return icon && !icon.startsWith("icon:") ? { icon, title: rest.join(" ").trim() || title } : { icon: null, title };
+}
+
 export function markdownToContent(markdown: string): Json[] {
   const lines = markdown.replace(/\r\n?/g, "\n").replace(/^<!-- (?:pages|team-wiki):page-title -->\n# [^\n]*(?:\n\n|$)/, "").split("\n");
   const blocks: Json[] = [];
@@ -293,8 +300,8 @@ function renderBlock(block: Json, depth: number): string {
   return output;
 }
 
-export function contentToMarkdown(title: string, content: unknown): string {
-  const heading = `<!-- pages:page-title -->\n# ${escapeMarkdown((title || "Untitled").replace(/[\r\n\u2028\u2029]+/g, " "))}`;
+export function contentToMarkdown(title: string, content: unknown, icon?: string | null): string {
+  const heading = `<!-- pages:page-title -->\n# ${icon && !icon.startsWith("icon:") ? `${icon} ` : ""}${escapeMarkdown((title || "Untitled").replace(/[\r\n\u2028\u2029]+/g, " "))}`;
   const blocks = Array.isArray(content) ? content.filter(isObject).map(block => renderBlock(block, 0)).filter(Boolean) : [];
   return [heading, ...blocks].join("\n\n");
 }

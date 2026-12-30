@@ -173,7 +173,7 @@ test("foundation-security: real Better Auth + Drizzle + persistent PostgreSQL-co
       assert.equal((await other.request(`/api/companies/${companyId}`)).status, 403);
       assert.equal((await admin.request(`/api/companies/${otherCompanyId}/groups`, "POST", { name: "Intruder", role: "admin" })).status, 403);
       assert.equal((await anonymous.request(`/api/companies/${companyId}`)).status, 401);
-      for (const resource of ["groups", "spaces", "invitations"]) {
+      for (const resource of ["groups", "invitations"]) {
         assert.equal((await member.request(`/api/companies/${companyId}/${resource}`, "POST", { name: "Forged", email: "forged@example.test", userId: adminId, companyId, role: "admin" })).status, 403);
       }
       assert.equal((await member.request(`/api/companies/${companyId}/members/${adminId}`, "PATCH", { role: "editor" })).status, 403);
@@ -205,7 +205,7 @@ test("foundation-security: real Better Auth + Drizzle + persistent PostgreSQL-co
       assert.ok(logs.some(event => event.action === "invitation.accepted" && event.actor === memberId));
       assert.ok(logs.every(event => event.companyId === companyId && event.timestamp instanceof Date));
     });
-    await context.test("groups, member management and spaces enforce tenant-consistent relations in API and database", async () => {
+    await context.test("groups and member management enforce tenant-consistent relations in API and database", async () => {
       const group = await admin.request(`/api/companies/${companyId}/groups`, "POST", { name: "Operations" });
       assert.equal(group.status, 200);
       const foreignGroup = await other.request(`/api/companies/${otherCompanyId}/groups`, "POST", { name: "Private group" });
@@ -224,10 +224,6 @@ test("foundation-security: real Better Auth + Drizzle + persistent PostgreSQL-co
       await assert.rejects(store.db.insert(schema.spaces).values({ id: randomUUID(), companyId, name: "Invalid author", createdBy: outsider.id }));
       await assert.rejects(store.db.insert(schema.auditEvents).values({ id: randomUUID(), companyId, actor: outsider.id, action: "invalid", target: "test" }));
       await assert.rejects(store.db.insert(schema.invitations).values({ id: randomUUID(), companyId, email: "invalid@example.test", tokenHash: randomUUID(), invitedBy: outsider.id, expiresAt: new Date(Date.now() + 1000) }));
-      const space = await member.request(`/api/companies/${companyId}/spaces`, "POST", { name: "Team handbook", createdBy: outsider.id, companyId: otherCompanyId });
-      assert.equal(space.status, 200);
-      const [stored] = await store.db.select().from(schema.spaces).where(eq(schema.spaces.id, space.data.id));
-      assert.equal(stored.companyId, companyId); assert.equal(stored.createdBy, memberId);
     });
     await context.test("concurrent admin demotions cannot remove the last admin; permission changes apply to existing sessions", async () => {
       const results = await Promise.all([
@@ -235,7 +231,7 @@ test("foundation-security: real Better Auth + Drizzle + persistent PostgreSQL-co
         member.request(`/api/companies/${companyId}/members/${memberId}`, "PATCH", { role: "editor" }),
       ]);
       assert.deepEqual(results.map(result => result.status).sort(), [200, 409]);
-      assert.equal((await admin.request(`/api/companies/${companyId}/spaces`, "POST", { name: "Stale admin role" })).status, 403);
+      assert.equal((await admin.request(`/api/companies/${companyId}/groups`, "POST", { name: "Stale admin role" })).status, 403);
       assert.equal((await member.request(`/api/companies/${companyId}/members/${adminId}`, "PATCH", { role: "admin" })).status, 200);
     });
     await context.test("password reset email, token expiry/reuse, changed credentials and session revocation", async () => {
@@ -305,15 +301,12 @@ test("foundation-security: real Better Auth + Drizzle + persistent PostgreSQL-co
       assert.equal((await member.request("/api/auth/sign-in/email", "POST", { email: "member@example.test", password: password + "deactivated" })).status, 403, "password recovery cannot reactivate access");
       const [membership] = await store.db.select().from(schema.memberships).where(and(eq(schema.memberships.companyId, companyId), eq(schema.memberships.userId, memberId)));
       assert.equal(membership.status, "deactivated");
-      assert.equal((await store.db.select().from(schema.spaces).where(eq(schema.spaces.createdBy, memberId))).length, 1);
       assert.equal((await store.db.select().from(schema.groupMembers).where(eq(schema.groupMembers.userId, memberId))).length, 0);
       const logs = await store.db.select().from(schema.auditEvents).where(eq(schema.auditEvents.companyId, companyId));
       assert.ok(logs.some(event => event.action === "membership.deactivated" && event.actor === adminId && event.target === memberId));
-      assert.equal((await admin.request(`/api/companies/${companyId}/invitations`, "POST", { email: "member@example.test" })).status, 409);
       assert.equal((await admin.request(`/api/companies/${companyId}/members/${otherId}`, "PATCH", { status: "deactivated" })).status, 200);
-      assert.equal((await other.request("/api/me")).status, 401);
+      assert.equal((await other.request("/api/me")).data.companies.length, 1, "someone who is in another workspace stays signed in there");
       assert.equal((await other.request("/api/auth/sign-in/email", "POST", { email: "other@example.test", password })).status, 200);
-      assert.equal((await other.request("/api/me")).data.companies.length, 1);
       assert.equal((await other.request(`/api/companies/${companyId}`)).status, 403);
       assert.equal((await other.request(`/api/companies/${otherCompanyId}`)).status, 200);
     });
@@ -337,7 +330,7 @@ test("foundation-security: real Better Auth + Drizzle + persistent PostgreSQL-co
       app = createApp({ db: store.db, origin, secret, environment: "test", mailProvider: provider });
       assert.equal((await admin.request("/api/me")).status, 200);
       const summary = await admin.request(`/api/companies/${companyId}`);
-      assert.equal(summary.data.spaces[0].name, "Team handbook");
+      assert.equal(summary.data.groups[0].name, "Operations");
       assert.equal(summary.data.members.find((entry: { userId: string }) => entry.userId === memberId).status, "deactivated");
       const [pendingInvite] = await store.db.select().from(schema.invitations).where(eq(schema.invitations.email, "copy-link@example.test"));
       const linkPath = `/api/companies/${companyId}/invitations/${pendingInvite.id}/link`;

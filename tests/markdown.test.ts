@@ -65,19 +65,18 @@ test("markdown: import creates a sanitized page tree transactionally and exports
     const readerIdentity = await register(reader, "markdown-reader");
     await register(outsider, "markdown-outsider");
   await store.db.insert(schema.memberships).values({ companyId: ownerIdentity.companyId, userId: readerIdentity.userId, role: "editor" });
-    const spaceId = randomUUID();
-    await store.db.insert(schema.spaces).values({ id: spaceId, companyId: ownerIdentity.companyId, name: "Guides", createdBy: ownerIdentity.userId });
     const base = `/api/companies/${ownerIdentity.companyId}`;
-    const initialCount = () => store.db.$count(schema.pages, and(eq(schema.pages.companyId, ownerIdentity.companyId), eq(schema.pages.spaceId, spaceId)));
+    const guides = (await owner.request(`${base}/pages`, "POST", { title: "Guides" })).data.id as string;
+    const initialCount = async () => await store.db.$count(schema.pages, eq(schema.pages.companyId, ownerIdentity.companyId)) - 1;
 
-    const rollback = await owner.request(`${base}/pages/import-markdown`, "POST", { spaceId, files: [
+    const rollback = await owner.request(`${base}/pages/import-markdown`, "POST", { parentId: guides, files: [
       { path: "First.md", content: "# Should roll back" },
       { path: "Nested/Too many blocks.md", content: Array.from({ length: 5_001 }, () => "Paragraph").join("\n\n") },
     ] });
     assert.equal(rollback.status, 400);
     assert.equal(await initialCount(), 0, "all pages from a failed batch must roll back");
 
-    const imported = await owner.request(`${base}/pages/import-markdown`, "POST", { spaceId, files: [
+    const imported = await owner.request(`${base}/pages/import-markdown`, "POST", { parentId: guides, files: [
       { path: "Guides/Start Here.md", content: "# Welcome\n\nA **safe** [link](https://example.test) and [bad](javascript:alert).\n\n| Topic | Owner |\n| --- | --- |\n| Safety | Team |" },
       { path: "Guides/Deep/Checklist.md", content: "- [x] First\n- [ ] Second\n\n> Read carefully" },
       { path: "Overview.md", content: "## Summary\n\nText." },
@@ -87,9 +86,10 @@ test("markdown: import creates a sanitized page tree transactionally and exports
     assert.equal(imported.data.pages.length, 5, "two directory pages and three Markdown pages are created");
     assert.equal(await initialCount(), 5);
     const byPath = new Map(imported.data.pages.map((page: { path: string; id: string }) => [page.path, page.id]));
-    const rows = await store.db.select().from(schema.pages).where(and(eq(schema.pages.companyId, ownerIdentity.companyId), eq(schema.pages.spaceId, spaceId)));
+    const rows = await store.db.select().from(schema.pages).where(eq(schema.pages.companyId, ownerIdentity.companyId));
     const start = rows.find(page => page.id === byPath.get("Guides/Start Here.md"))!;
     assert.equal(start.parentId, byPath.get("Guides"));
+    for (const path of ["Guides", "Overview.md"]) assert.equal(rows.find(page => page.id === byPath.get(path))?.parentId, guides, "imported below the chosen page");
     assert.equal(rows.find(page => page.id === byPath.get("Guides/Deep"))?.parentId, byPath.get("Guides"));
     assert.equal(JSON.stringify(start.content).includes("javascript:"), false, "unsafe Markdown links are stripped by the server sanitizer");
 
@@ -118,12 +118,13 @@ test("markdown: import creates a sanitized page tree transactionally and exports
       assert.match(tableExport.data, /Array cell \[link\]\(https:\/\/example\.test\/cell\)/);
     });
 
-    const unsafePath = await owner.request(`${base}/pages/import-markdown`, "POST", { spaceId, files: [{ path: "../escape.md", content: "No" }] });
+    const before = await initialCount();
+    const unsafePath = await owner.request(`${base}/pages/import-markdown`, "POST", { parentId: guides, files: [{ path: "../escape.md", content: "No" }] });
     assert.equal(unsafePath.status, 400);
-    assert.equal(await initialCount(), 5);
+    assert.equal(await initialCount(), before);
 
     await context.test("Markdown import uses marked title, then first H1, then filename without changing body content", async () => {
-      const importedTitles = await owner.request(`${base}/pages/import-markdown`, "POST", { spaceId: null, files: [
+      const importedTitles = await owner.request(`${base}/pages/import-markdown`, "POST", { parentId: null, files: [
         { path: "Marked filename.md", content: "<!-- pages:page-title -->\n# Exported \\*title\\*\n\n## Body heading\n\nBody text." },
         { path: "Legacy export.md", content: "<!-- team-wiki:page-title -->\n# Previous export\n\nLegacy body text." },
         { path: "Heading fallback.md", content: "Intro text\n\n# First heading\n\n## Another heading" },
@@ -157,7 +158,7 @@ test("markdown: import creates a sanitized page tree transactionally and exports
         "![Team \\[photo\\]!](https://example.test/team_(v1\\).png)",
       ].join("\n\n");
       async function importPage(content: string) {
-        const imported = await owner.request(`${base}/pages/import-markdown`, "POST", { spaceId: null, files: [{ path: "Roundtrip.md", content }] });
+        const imported = await owner.request(`${base}/pages/import-markdown`, "POST", { parentId: null, files: [{ path: "Roundtrip.md", content }] });
         assert.equal(imported.status, 200, JSON.stringify(imported.data));
         return imported.data.pages[0].id as string;
       }

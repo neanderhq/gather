@@ -25,6 +25,12 @@ export const verification = pgTable("auth_verifications", {
 });
 export const companies = pgTable("companies", {
   companyId: text("company_id").primaryKey(), name: text("name").notNull(), createdAt: time("created_at").notNull().defaultNow(),
+  logoKey: text("logo_key"), logoBase64: text("logo_base64"),
+});
+export const userPreferences = pgTable("user_preferences", {
+  userId: text("user_id").primaryKey().references(() => user.id), pictureKey: text("picture_key"), pictureBase64: text("picture_base64"),
+  mentionEmail: boolean("mention_email").notNull().default(true), reviewEmail: boolean("review_email").notNull().default(true),
+  lastCompanyId: text("last_company_id"),
 });
 export const memberships = pgTable("memberships", {
   companyId: text("company_id").notNull().references(() => companies.companyId), userId: text("user_id").notNull().references(() => user.id),
@@ -39,25 +45,26 @@ export const groupMembers = pgTable("group_members", {
 }, table => [primaryKey({ columns: [table.companyId, table.groupId, table.userId] }),
   foreignKey({ columns: [table.companyId, table.groupId], foreignColumns: [groups.companyId, groups.id] }),
   foreignKey({ columns: [table.companyId, table.userId], foreignColumns: [memberships.companyId, memberships.userId] })]);
+// Not used any more: each space became the main page named by `page_id` (migration 0016). The rows stay for older versions.
 export const spaces = pgTable("spaces", {
   id: text("id").primaryKey(), companyId: text("company_id").notNull().references(() => companies.companyId), name: text("name").notNull(),
-  createdBy: text("created_by").notNull(), createdAt: time("created_at").notNull().defaultNow(),
+  createdBy: text("created_by").notNull(), createdAt: time("created_at").notNull().defaultNow(), archivedAt: time("archived_at"), pageId: uuid("page_id"),
 }, table => [unique().on(table.companyId, table.name), uniqueIndex("spaces_company_id_idx").on(table.companyId, table.id), foreignKey({ columns: [table.companyId, table.createdBy], foreignColumns: [memberships.companyId, memberships.userId] })]);
 export const invitations = pgTable("invitations", {
   id: text("id").primaryKey(), companyId: text("company_id").notNull().references(() => companies.companyId), email: text("email").notNull(),
   tokenHash: text("token_hash").notNull().unique(), shareTokenHash: text("share_token_hash").unique(), shareTokenCiphertext: text("share_token_ciphertext"),
   role: text("role", { enum: ["admin", "editor", "viewer"] }).notNull().default("editor"), invitedBy: text("invited_by").notNull(), expiresAt: time("expires_at").notNull(),
-  usedAt: time("used_at"), createdAt: time("created_at").notNull().defaultNow(),
+  usedAt: time("used_at"), cancelledAt: time("cancelled_at"), createdAt: time("created_at").notNull().defaultNow(),
 }, table => [foreignKey({ columns: [table.companyId, table.invitedBy], foreignColumns: [memberships.companyId, memberships.userId] })]);
 export const auditEvents = pgTable("audit_events", {
   id: text("id").primaryKey(), companyId: text("company_id").notNull().references(() => companies.companyId), actor: text("actor").notNull(),
   action: text("action").notNull(), target: text("target").notNull(), timestamp: time("timestamp").notNull().defaultNow(),
 }, table => [foreignKey({ columns: [table.companyId, table.actor], foreignColumns: [memberships.companyId, memberships.userId] })]);
 // Step 2: page tree, history, sharing and per-user page lists. `inherits = false` marks a page with explicit grants;
-// a space with no rows in page_grants gives every active company member editor access.
+// a page without a parent that inherits is open to every active company member. `space_id` is left from the former team spaces.
 export const pages = pgTable("pages", {
   id: uuid("id").primaryKey(), companyId: text("company_id").notNull().references(() => companies.companyId), spaceId: text("space_id"),
-  parentId: uuid("parent_id"), ownerId: text("owner_id").notNull(), title: text("title").notNull().default(""), slug: text("slug").notNull(),
+  parentId: uuid("parent_id"), ownerId: text("owner_id").notNull(), title: text("title").notNull().default(""), icon: text("icon"), slug: text("slug").notNull(),
   position: integer("position").notNull().default(0), inherits: boolean("inherits").notNull().default(true),
   content: jsonb("content").$type<unknown[]>().notNull().default(sql`'[]'::jsonb`), revision: integer("revision").notNull().default(1),
   archivedAt: time("archived_at"), archivedRootId: uuid("archived_root_id"),
@@ -82,8 +89,9 @@ export const pageRevisions = pgTable("page_revisions", {
   foreignKey({ columns: [table.companyId, table.authorId], foreignColumns: [memberships.companyId, memberships.userId] })]);
 export const publicPageSnapshots = pgTable("public_page_snapshots", {
   companyId: text("company_id").notNull(), pageId: uuid("page_id").notNull(), tokenHash: text("token_hash").notNull().unique(),
-  title: text("title").notNull(), slug: text("slug").notNull(), content: jsonb("content").$type<unknown[]>().notNull(),
+  title: text("title").notNull(), icon: text("icon"), slug: text("slug").notNull(), content: jsonb("content").$type<unknown[]>().notNull(),
   revision: integer("revision").notNull(), createdAt: time("created_at").notNull().defaultNow(),
+  tokenCiphertext: text("token_ciphertext"), updatedAt: time("updated_at"),
 }, table => [primaryKey({ columns: [table.companyId, table.pageId] }), check("public_page_snapshot_revision", sql`${table.revision} >= 1`),
   foreignKey({ columns: [table.companyId, table.pageId], foreignColumns: [pages.companyId, pages.id] }).onDelete("cascade")]);
 export const pageGrants = pgTable("page_grants", {

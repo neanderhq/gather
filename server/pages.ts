@@ -1,30 +1,35 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { and, asc, desc, eq, inArray, isNull, ne, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, ne, sql, type SQL } from "drizzle-orm";
 import type { Database, Transaction } from "./database.ts";
-import { attachments, attachmentContents, auditEvents, groups, memberships, pageFavorites, pageGrants, pageRevisions, pages, pageVisits, publicPageSnapshots, spaces, user } from "./schema.ts";
+import { attachments, attachmentContents, auditEvents, commentThreads, groups, memberships, pageFavorites, pageGrants, pageRevisions, pages, pageTags, pageVisits, publicPageSnapshots, spaces, user } from "./schema.ts";
 import { bodyOf, fail, json } from "./http.ts";
-import { activeMember, canMove, canRestore, effectiveRole, spaceRole, visibleRoles, type PageRole } from "./permissions.ts";
-import { contentToMarkdown, markdownImportTitle, markdownToContent, maxContentBytes, safeLink, safeMediaUrl, sanitizeContent, tableCellContent } from "./content.ts";
-import { activityRoute, recordActivity } from "./activity.ts";
+import { activeMember, canMove, canRestore, effectiveRole, maxDepth, spaceRole, visibleRoles, type PageRole } from "./permissions.ts";
+import { contentToMarkdown, markdownImportIcon, markdownImportTitle, markdownToContent, maxContentBytes, safeLink, safeMediaUrl, sanitizeContent, tableCellContent } from "./content.ts";
+import { activityRoute, lastChanges, recordActivity } from "./activity.ts";
 import { commentRoute, preserveAnchors, refreshAnchors } from "./comments.ts";
 import { restoreRevision } from "./history.ts";
 import { affectedByGrantChange, notificationRoute, notify } from "./notifications.ts";
-import { pageTagsOf, pageTagsRoute, searchRoute, searchTextOf, tagListRoute } from "./search.ts";
+import { pageTagsOf, pageTagsRoute, searchRoute, searchTextOf, tagListRoute, tagRoute } from "./search.ts";
 import { backlinksRoute, syncLinks } from "./links.ts";
 import { decodePageReference } from "./page-reference.ts";
+import { cleanIcon, readIcon } from "./page-icon.ts";
+import { iconPicture, iconSvg } from "./icon-svg.ts";
 import { templateById, templateContent, templatesRoute } from "./templates.ts";
 import { reviewDueRoute, reviewInfo, reviewRoute } from "./review.ts";
 import { deliverPendingNotificationEmails } from "./notifications.ts";
 import type { MailProvider } from "./mail.ts";
 import { lockSharing, moveImpact } from "./sharing.ts";
+import { decryptInvitationToken, encryptInvitationToken } from "./invitations.ts";
+import { pictureRequestLimit } from "./pictures.ts";
 
 // Step 2 page, sharing, history and attachment routes under /api/companies/:companyId/.
 // Identity comes from the server session; a page the caller cannot view always answers 404 with a generic message.
 type Db = Database | Transaction;
 const maxUpload = 10 * 1024 * 1024;
 const maxMarkdownImportBytes = 20_000_000;
+const picturePath = /^\/api\/(me\/picture|companies\/[^/]+\/logo)$/;
 const uploadPath = /^\/api\/companies\/[^/]+\/pages\/[^/]+\/attachments$/;
 const contentPath = /^\/api\/companies\/[^/]+\/pages\/[^/]+\/content$/;
 const markdownImportPath = /^\/api\/companies\/[^/]+\/pages\/import-markdown$/;
@@ -39,6 +44,7 @@ export function requestLimit(method: string, path: string) {
   if (isRawUpload(method, path)) return maxUpload + 64 * 1024;
   if (method === "PUT" && contentPath.test(path)) return maxContentBytes + 16_384;
   if (method === "POST" && markdownImportPath.test(path)) return maxMarkdownImportBytes;
+  if (method === "PUT" && picturePath.test(path) || method === "POST" && path === "/api/companies") return pictureRequestLimit;
   return 16_384;
 }
 
@@ -80,14 +86,24 @@ function cleanFilename(value: string) {
 async function audit(tx: Transaction, companyId: string, actor: string, action: string, target: string) {
   await tx.insert(auditEvents).values({ id: randomUUID(), companyId, actor, action, target });
 }
-// Top-level pages share a parent of null within one space (null = the company space).
-function siblingsOf(companyId: string, parentId: string | null, spaceId: string | null): SQL {
-  const parent = parentId ? eq(pages.parentId, parentId) : and(isNull(pages.parentId), spaceId ? eq(pages.spaceId, spaceId) : isNull(pages.spaceId));
-  return and(eq(pages.companyId, companyId), isNull(pages.archivedAt), parent)!;
+function siblingsOf(companyId: string, parentId: string | null): SQL {
+  return and(eq(pages.companyId, companyId), isNull(pages.archivedAt), parentId ? eq(pages.parentId, parentId) : isNull(pages.parentId))!;
 }
-async function nextPosition(db: Db, companyId: string, parentId: string | null, spaceId: string | null) {
-  const [row] = await db.select({ max: sql<number | null>`max(${pages.position})` }).from(pages).where(siblingsOf(companyId, parentId, spaceId));
+async function nextPosition(db: Db, companyId: string, parentId: string | null) {
+  const [row] = await db.select({ max: sql<number | null>`max(${pages.position})` }).from(pages).where(siblingsOf(companyId, parentId));
   return (row?.max ?? -1) + 1;
+}
+// Where a page goes. A browser tab from before may still name a team space: that is the main page the space became.
+async function placeOf(db: Db, companyId: string, body: Record<string, unknown>): Promise<{ parentId: string | null; spaceId: string | null }> {
+  const parentId = optionalId(body.parentId, "parentId"), spaceId = optionalId(body.spaceId, "spaceId");
+  if (parentId || !spaceId) return { parentId, spaceId: null };
+  const [space] = await db.select({ pageId: spaces.pageId }).from(spaces).where(and(eq(spaces.companyId, companyId), eq(spaces.id, spaceId)));
+  if (!space) return notFound("Place");
+  return space.pageId ? { parentId: space.pageId, spaceId: null } : { parentId: null, spaceId };
+}
+function iconOf(value: unknown) {
+  const icon = cleanIcon(value);
+  return icon === undefined ? fail(400, "Choose one emoji or one of the icons.") : icon;
 }
 // Ids of rootId and every page below it, parents before children. `only` limits the walk to matching pages.
 async function subtree(db: Db, companyId: string, rootId: string, only?: (row: { id: string; archivedRootId: string | null }) => boolean) {
@@ -124,8 +140,8 @@ async function pageFor(db: Db, companyId: string, userId: string, pageId: string
 }
 
 type GrantInput = { principalType: "user" | "group"; principalId: string; role: PageRole };
-// Grants may only name active members or groups of this company; duplicates collapse to the last entry.
-async function grantList(db: Db, companyId: string, value: unknown): Promise<GrantInput[]> {
+// New grants may only name active members or groups of this company; duplicates collapse to the last entry.
+async function grantList(db: Db, companyId: string, value: unknown, target: SQL): Promise<GrantInput[]> {
   if (!Array.isArray(value) || value.length > 200) return fail(400, "grants must be a list of up to 200 entries.");
   const byPrincipal = new Map<string, GrantInput>();
   for (const item of value) {
@@ -140,15 +156,20 @@ async function grantList(db: Db, companyId: string, value: unknown): Promise<Gra
   const activeUsers = userIds.length ? await db.select({ id: memberships.userId }).from(memberships)
     .where(and(eq(memberships.companyId, companyId), eq(memberships.status, "active"), inArray(memberships.userId, userIds))) : [];
   const knownGroups = groupIds.length ? await db.select({ id: groups.id }).from(groups).where(and(eq(groups.companyId, companyId), inArray(groups.id, groupIds))) : [];
-  if (activeUsers.length !== new Set(userIds).size || knownGroups.length !== new Set(groupIds).size) fail(400, "Grants can only name active members and groups of this workspace.");
+  // Someone removed from the workspace can stay listed where they already were; it gives them nothing while they are away.
+  const known = new Set(activeUsers.map(row => row.id));
+  if (userIds.some(id => !known.has(id))) {
+    for (const row of await db.select({ id: pageGrants.principalId }).from(pageGrants).where(and(eq(pageGrants.companyId, companyId), target, eq(pageGrants.principalType, "user")))) known.add(row.id);
+  }
+  if (userIds.some(id => !known.has(id)) || knownGroups.length !== new Set(groupIds).size) fail(400, "Grants can only name active members and groups of this workspace.");
   return grants;
 }
 
 async function describeGrants(db: Db, companyId: string, target: SQL) {
   const rows = await db.select({ principalType: pageGrants.principalType, principalId: pageGrants.principalId, role: pageGrants.role }).from(pageGrants)
     .where(and(eq(pageGrants.companyId, companyId), target)).orderBy(asc(pageGrants.createdAt));
-  const users = new Map((await db.select({ id: user.id, name: user.name, email: user.email }).from(memberships).innerJoin(user, eq(user.id, memberships.userId))
-    .where(eq(memberships.companyId, companyId))).map(row => [row.id, `${row.name} (${row.email})`]));
+  const users = new Map((await db.select({ id: user.id, name: user.name, email: user.email, status: memberships.status }).from(memberships).innerJoin(user, eq(user.id, memberships.userId))
+    .where(eq(memberships.companyId, companyId))).map(row => [row.id, `${row.name} (${row.email})${row.status === "active" ? "" : " · removed from the workspace"}`]));
   const groupNames = new Map((await db.select({ id: groups.id, name: groups.name }).from(groups).where(eq(groups.companyId, companyId))).map(row => [row.id, row.name]));
   return rows.map(row => ({ ...row, name: (row.principalType === "user" ? users : groupNames).get(row.principalId) ?? "Unknown" }));
 }
@@ -156,7 +177,7 @@ async function describeGrants(db: Db, companyId: string, target: SQL) {
 async function inheritedAccess(db: Db, companyId: string, userId: string, page: { parentId: string | null; spaceId: string | null }, revealEntries: boolean) {
   let parentId = page.parentId;
   const seen = new Set<string>();
-  while (parentId && !seen.has(parentId) && seen.size < 256) {
+  while (parentId && !seen.has(parentId) && seen.size < maxDepth) {
     seen.add(parentId);
     const [parent] = await db.select().from(pages).where(and(eq(pages.companyId, companyId), eq(pages.id, parentId)));
     if (!parent) break;
@@ -168,29 +189,32 @@ async function inheritedAccess(db: Db, companyId: string, userId: string, page: 
     parentId = parent.parentId;
   }
   if (parentId) return { source: "Unavailable inheritance source", grants: [], entriesVisible: false, workspaceAccess: false };
-  const [space] = page.spaceId ? await db.select({ name: spaces.name }).from(spaces).where(and(eq(spaces.companyId, companyId), eq(spaces.id, page.spaceId))) : [];
   const entries = page.spaceId ? await describeGrants(db, companyId, eq(pageGrants.spaceId, page.spaceId)) : [];
   const entriesVisible = revealEntries && await spaceRole(db, companyId, userId, page.spaceId) === "editor";
-  return { source: space ? `Team space: ${space.name}` : "Workspace", grants: entriesVisible ? entries : [], entriesVisible, workspaceAccess: entries.length === 0 };
+  return { source: entries.length ? "People chosen earlier" : "Workspace", grants: entriesVisible ? entries : [], entriesVisible, workspaceAccess: entries.length === 0 };
 }
 
-type Context = { db: Database; origin: string; uploadDir: string; databaseUploads: boolean; request: Request; method: string; companyId: string; userId: string; admin: boolean; parts: string[] };
+type Context = { db: Database; origin: string; uploadDir: string; databaseUploads: boolean; request: Request; method: string; companyId: string; userId: string; admin: boolean; parts: string[]; secret: string };
 
-export function createPageRoutes(db: Database, uploadDir: string, mail: MailProvider, origin: string, databaseUploads = false) {
+export function createPageRoutes(db: Database, uploadDir: string, mail: MailProvider, origin: string, databaseUploads: boolean, secret: string) {
   return async function route(request: Request, method: string, companyId: string, resource: string, userId: string): Promise<Response | null> {
     const parts = resource.split("/");
     const head = parts[0];
-    const isSpaceGrants = head === "spaces" && parts.length === 3 && parts[2] === "grants";
-    if (!["pages", "favorites", "recent", "attachments", "notifications", "search", "tags", "templates", "review-due"].includes(head) && !isSpaceGrants) return null;
+    if (!["pages", "favorites", "recent", "home", "attachments", "notifications", "search", "tags", "templates", "review-due"].includes(head)) return null;
     const [membership] = await db.select({ role: memberships.role }).from(memberships)
       .where(and(eq(memberships.companyId, companyId), eq(memberships.userId, userId), eq(memberships.status, "active")));
-    if (!membership) return notFound(head === "attachments" ? "File" : head === "spaces" ? "Space" : "Page");
-    const context: Context = { db, origin, uploadDir, databaseUploads, request, method, companyId, userId, admin: membership.role === "admin", parts };
-    if (isSpaceGrants) return spaceGrants(context);
+    if (!membership) return notFound(head === "attachments" ? "File" : "Page");
+    const context: Context = { db, origin, uploadDir, databaseUploads, request, method, companyId, userId, admin: membership.role === "admin", parts, secret };
     if (head === "favorites") return favorites(context);
     if (head === "recent" && parts.length === 1 && method === "GET") return recent(context);
+    if (head === "home" && parts.length === 1 && method === "GET") return home(context);
     if (head === "attachments" && parts.length === 2 && method === "GET") return download(context);
     if (head === "notifications") return notificationRoute(context, mail, origin);
+    if (head === "tags" && parts.length === 2 && (method === "PATCH" || method === "DELETE")) {
+      let tag = "";
+      try { tag = decodeURIComponent(parts[1]); } catch { fail(400, "This tag is invalid."); }
+      return tagRoute(context, tag);
+    }
     if (parts.length === 1 && method === "GET") {
       if (head === "search") return searchRoute(context);
       if (head === "tags") return tagListRoute(context);
@@ -223,6 +247,7 @@ async function pageRoute(context: Context): Promise<Response> {
   if (!pageId || !uuidPattern.test(pageId)) return notFound();
   if (parts.length === 2 && method === "GET") return view(context, pageId);
   if (parts.length === 2 && method === "PATCH") return rename(context, pageId);
+  if (parts.length === 2 && method === "DELETE") return discard(context, pageId);
   if (action === "export-markdown" && parts.length === 3 && method === "GET") return exportMarkdown(context, pageId);
   if (action === "public-snapshot" && parts.length === 3) return publicSnapshotRoute(context, pageId);
   if (action === "content" && parts.length === 3 && method === "PUT") return save(context, pageId);
@@ -245,7 +270,7 @@ async function pageRoute(context: Context): Promise<Response> {
 }
 
 async function snapshotPage(db: Db, context: Context, pageId: string, lock = false, allowArchived = false) {
-  const query = db.select({ ownerId: pages.ownerId, archivedRootId: pages.archivedRootId, title: pages.title, slug: pages.slug, content: pages.content, revision: pages.revision })
+  const query = db.select({ ownerId: pages.ownerId, archivedRootId: pages.archivedRootId, title: pages.title, icon: pages.icon, slug: pages.slug, content: pages.content, revision: pages.revision })
     .from(pages).where(and(eq(pages.companyId, context.companyId), eq(pages.id, pageId)));
   const [page] = lock ? await query.for("update") : await query;
   if (!page || (page.archivedRootId && !allowArchived)) return notFound();
@@ -253,32 +278,52 @@ async function snapshotPage(db: Db, context: Context, pageId: string, lock = fal
   return page;
 }
 
+// GET tells what is public now; POST publishes, PUT brings the public page up to date, DELETE takes it offline.
+// The public page never changes by itself: only PUT copies the current title and text into it.
+// The link is kept encrypted so it can be copied again. A link from before that cannot be shown: POST { newLink: true } replaces it.
 async function publicSnapshotRoute(context: Context, pageId: string) {
-  if (context.method === "GET") {
-    await snapshotPage(context.db, context, pageId, false, true);
-    const [snapshot] = await context.db.select({ tokenHash: publicPageSnapshots.tokenHash }).from(publicPageSnapshots)
-      .where(and(eq(publicPageSnapshots.companyId, context.companyId), eq(publicPageSnapshots.pageId, pageId)));
-    return json({ published: !!snapshot });
+  const { db, companyId, method, secret } = context;
+  const mine = and(eq(publicPageSnapshots.companyId, companyId), eq(publicPageSnapshots.pageId, pageId));
+  const urlOf = (token: string) => `${new URL(context.request.url).origin}/public/${token}`;
+  if (method === "GET") {
+    const page = await snapshotPage(db, context, pageId, false, true);
+    const [snapshot] = await db.select().from(publicPageSnapshots).where(mine);
+    if (!snapshot) return json({ published: false });
+    let url: string | null = null;
+    try { if (snapshot.tokenCiphertext) url = urlOf(decryptInvitationToken(snapshot.tokenCiphertext, secret)); } catch { /* The secret changed: only a new link helps. */ }
+    return json({ published: true, url, publishedAt: snapshot.updatedAt ?? snapshot.createdAt, current: snapshot.revision === page.revision && snapshot.title === page.title && snapshot.icon === page.icon });
   }
-  if (context.method === "POST") {
-    return context.db.transaction(async tx => {
+  if (method === "POST") {
+    const body = await bodyOf(context.request);
+    return db.transaction(async tx => {
       const page = await snapshotPage(tx, context, pageId, true);
-      await pageFor(tx, context.companyId, context.userId, pageId, "editor");
-      const [existing] = await tx.select({ pageId: publicPageSnapshots.pageId }).from(publicPageSnapshots)
-        .where(and(eq(publicPageSnapshots.companyId, context.companyId), eq(publicPageSnapshots.pageId, pageId)));
-      if (existing) fail(409, "This page already has a public snapshot. Revoke it before publishing a new one.");
+      await pageFor(tx, companyId, context.userId, pageId, "editor");
+      const [existing] = await tx.select({ pageId: publicPageSnapshots.pageId }).from(publicPageSnapshots).where(mine);
+      if (existing && body.newLink !== true) fail(409, "This page is already public.");
       const token = randomBytes(32).toString("hex");
-      await tx.insert(publicPageSnapshots).values({ companyId: context.companyId, pageId, tokenHash: publicTokenHash(token),
-        title: page.title, slug: page.slug, content: sanitizeContent(page.content), revision: page.revision });
-      await audit(tx, context.companyId, context.userId, "page.public_snapshot_published", pageId);
-      return json({ published: true, url: `${new URL(context.request.url).origin}/public/${token}` });
+      const link = { tokenHash: publicTokenHash(token), tokenCiphertext: encryptInvitationToken(token, secret) };
+      if (existing) await tx.update(publicPageSnapshots).set(link).where(mine);
+      else await tx.insert(publicPageSnapshots).values({ companyId, pageId, ...link, title: page.title, icon: page.icon, slug: page.slug, content: sanitizeContent(page.content), revision: page.revision });
+      await audit(tx, companyId, context.userId, existing ? "page.public_link_replaced" : "page.public_snapshot_published", pageId);
+      return json({ published: true, url: urlOf(token) });
     });
   }
-  if (context.method === "DELETE") {
-    return context.db.transaction(async tx => {
+  if (method === "PUT") {
+    return db.transaction(async tx => {
+      const page = await snapshotPage(tx, context, pageId, true);
+      await pageFor(tx, companyId, context.userId, pageId, "editor");
+      const updated = await tx.update(publicPageSnapshots).set({ title: page.title, icon: page.icon, slug: page.slug, content: sanitizeContent(page.content), revision: page.revision, updatedAt: new Date() })
+        .where(mine).returning({ pageId: publicPageSnapshots.pageId });
+      if (!updated.length) fail(409, "This page is not public any more.");
+      await audit(tx, companyId, context.userId, "page.public_snapshot_updated", pageId);
+      return json({ ok: true });
+    });
+  }
+  if (method === "DELETE") {
+    return db.transaction(async tx => {
       await snapshotPage(tx, context, pageId, true, true);
-      const removed = await tx.delete(publicPageSnapshots).where(and(eq(publicPageSnapshots.companyId, context.companyId), eq(publicPageSnapshots.pageId, pageId))).returning({ pageId: publicPageSnapshots.pageId });
-      if (removed.length) await audit(tx, context.companyId, context.userId, "page.public_snapshot_revoked", pageId);
+      const removed = await tx.delete(publicPageSnapshots).where(mine).returning({ pageId: publicPageSnapshots.pageId });
+      if (removed.length) await audit(tx, companyId, context.userId, "page.public_snapshot_revoked", pageId);
       return json({ ok: true, published: false });
     });
   }
@@ -289,11 +334,34 @@ async function publicSnapshotRoute(context: Context, pageId: string) {
 // so restricted pages never appear, not even as titles or placeholders.
 async function tree({ db, companyId, userId }: Context) {
   const roles = await visibleRoles(db, companyId, userId);
-  const rows = await db.select({ id: pages.id, parentId: pages.parentId, spaceId: pages.spaceId, title: pages.title, slug: pages.slug, position: pages.position, inherits: pages.inherits, updatedAt: pages.updatedAt })
+  const rows = await db.select({ id: pages.id, parentId: pages.parentId, title: pages.title, icon: pages.icon, slug: pages.slug, position: pages.position, inherits: pages.inherits, updatedAt: pages.updatedAt })
     .from(pages).where(and(eq(pages.companyId, companyId), isNull(pages.archivedAt))).orderBy(asc(pages.position), asc(pages.createdAt));
   const visible = rows.filter(row => roles.has(row.id))
-    .map(row => ({ ...row, parentId: row.parentId && roles.has(row.parentId) ? row.parentId : null, role: roles.get(row.id)! }));
+    .map(row => {
+      // Its place among the pages around it belongs to people who can open the page above.
+      const outside = !!row.parentId && !roles.has(row.parentId);
+      return { ...row, parentId: outside ? null : row.parentId, ...outside ? { outside } : {}, role: roles.get(row.id)! };
+    });
   return json({ pages: visible });
+}
+
+// DELETE pages/:id takes back a page that was opened and left without a word. Anything somebody wrote, moved into it or
+// decided about it keeps the page: then nothing happens.
+async function discard({ db, companyId, userId }: Context, pageId: string) {
+  const gone = await db.transaction(async tx => {
+    await lockSharing(tx, companyId);
+    const [page] = await tx.select().from(pages).where(and(eq(pages.companyId, companyId), eq(pages.id, pageId), eq(pages.ownerId, userId))).for("update");
+    if (!page || page.title || page.icon || page.revision !== 1 || page.archivedAt || !page.inherits || page.reviewIntervalDays || page.searchText || !Array.isArray(page.content) || page.content.length) return false;
+    const [revision] = await tx.select({ authorId: pageRevisions.authorId }).from(pageRevisions).where(and(eq(pageRevisions.companyId, companyId), eq(pageRevisions.pageId, pageId)));
+    if (revision?.authorId !== userId) return false;
+    const holds = async (table: typeof attachments | typeof commentThreads | typeof pageGrants | typeof pageTags | typeof publicPageSnapshots) => (await tx.select({ id: table.pageId }).from(table).where(and(eq(table.companyId, companyId), eq(table.pageId, pageId))).limit(1)).length > 0;
+    for (const table of [attachments, commentThreads, pageGrants, pageTags, publicPageSnapshots]) if (await holds(table)) return false;
+    if ((await tx.select({ id: pages.id }).from(pages).where(and(eq(pages.companyId, companyId), eq(pages.parentId, pageId))).limit(1)).length) return false;
+    await tx.delete(pages).where(and(eq(pages.companyId, companyId), eq(pages.id, pageId)));
+    await audit(tx, companyId, userId, "page.discarded", pageId);
+    return true;
+  });
+  return json({ gone });
 }
 
 async function create({ db, origin, request, companyId, userId }: Context) {
@@ -302,15 +370,15 @@ async function create({ db, origin, request, companyId, userId }: Context) {
   const template = body.templateId === undefined || body.templateId === null ? undefined : templateById(body.templateId) ?? fail(400, "Unknown template.");
   const title = titleOf(body.title, "") || (template?.title ?? "");
   const content = template ? templateContent(template) : [];
-  const parentId = optionalId(body.parentId, "parentId");
-  let spaceId = optionalId(body.spaceId, "spaceId");
+  const icon = body.icon === undefined ? template?.icon ?? null : iconOf(body.icon);
   const result = await db.transaction(async tx => {
     await lockSharing(tx, companyId);
+    let { parentId, spaceId } = await placeOf(tx, companyId, body);
     if (parentId) spaceId = (await pageFor(tx, companyId, userId, parentId, "editor")).page.spaceId;
-    else if (await spaceRole(tx, companyId, userId, spaceId) !== "editor") notFound("Space");
+    else if (await spaceRole(tx, companyId, userId, spaceId) !== "editor") notFound("Place");
     const id = randomUUID();
     const slug = newSlug(title);
-    await tx.insert(pages).values({ id, companyId, spaceId, parentId, ownerId: userId, title, slug, position: await nextPosition(tx, companyId, parentId, spaceId), content, revision: 1, searchText: searchTextOf(content) });
+    await tx.insert(pages).values({ id, companyId, spaceId, parentId, ownerId: userId, title, icon, slug, position: await nextPosition(tx, companyId, parentId), content, revision: 1, searchText: searchTextOf(content) });
     await tx.insert(pageRevisions).values({ companyId, pageId: id, revision: 1, content, authorId: userId });
     await syncLinks(tx, companyId, id, content, origin);
     await audit(tx, companyId, userId, "page.created", id);
@@ -332,9 +400,9 @@ function importPath(value: unknown) {
 
 async function importMarkdown({ db, origin, request, companyId, userId }: Context) {
   const body = await bodyOf(request, maxMarkdownImportBytes);
-  if (typeof body.spaceId !== "string" && body.spaceId !== null) fail(400, "spaceId must identify a space or be null.");
-  const spaceId = optionalId(body.spaceId, "spaceId");
-  if (await spaceRole(db, companyId, userId, spaceId) !== "editor") return notFound("Space");
+  const place = await placeOf(db, companyId, body), top = place.parentId;
+  const spaceId = top ? (await pageFor(db, companyId, userId, top, "editor")).page.spaceId : place.spaceId;
+  if (!top && await spaceRole(db, companyId, userId, spaceId) !== "editor") return notFound("Place");
   const inputFiles = body.files;
   if (!Array.isArray(inputFiles)) return fail(400, "Choose between 1 and 100 Markdown files.");
   if (inputFiles.length < 1 || inputFiles.length > 100) fail(400, "Choose between 1 and 100 Markdown files.");
@@ -364,13 +432,15 @@ async function importMarkdown({ db, origin, request, companyId, userId }: Contex
   if (directories.size + files.length > 1_000) fail(400, "An import can create at most 1,000 pages.");
   const orderedDirectories = [...directories.values()].sort((left, right) => left.parts.length - right.parts.length || left.path.localeCompare(right.path));
   const created = await db.transaction(async tx => {
+    await lockSharing(tx, companyId);
+    if (top) await pageFor(tx, companyId, userId, top, "editor");
     const directoryIds = new Map<string, string>();
     const result: { id: string; title: string; path: string }[] = [];
-    async function insertPage(path: string, title: string, parentId: string | null, content: unknown[]) {
+    async function insertPage(path: string, title: string, parentId: string | null, content: unknown[], icon: string | null = null) {
       const safeContent = sanitizeContent(content);
       const id = randomUUID();
-      const position = await nextPosition(tx, companyId, parentId, spaceId);
-      await tx.insert(pages).values({ id, companyId, spaceId, parentId, ownerId: userId, title, slug: newSlug(title), position, content: safeContent, revision: 1, searchText: searchTextOf(safeContent) });
+      const position = await nextPosition(tx, companyId, parentId);
+      await tx.insert(pages).values({ id, companyId, spaceId, parentId, ownerId: userId, title, icon, slug: newSlug(title), position, content: safeContent, revision: 1, searchText: searchTextOf(safeContent) });
       await tx.insert(pageRevisions).values({ companyId, pageId: id, revision: 1, content: safeContent, authorId: userId });
       await syncLinks(tx, companyId, id, safeContent, origin);
       await audit(tx, companyId, userId, "page.created", id);
@@ -380,18 +450,18 @@ async function importMarkdown({ db, origin, request, companyId, userId }: Contex
     }
     for (const directory of orderedDirectories) {
       const parentPath = directory.parts.slice(0, -1).join("/");
-      const parentId = parentPath ? directoryIds.get(parentPath)! : null;
+      const parentId = parentPath ? directoryIds.get(parentPath)! : top;
       const title = directory.parts.at(-1)!.trim() || "Untitled";
       directoryIds.set(directory.path, await insertPage(directory.path, title, parentId, []));
     }
     for (const file of files) {
       const directoryParts = file.parts.slice(0, -1);
       const directoryPath = directoryParts.join("/");
-      const parentId = directoryPath ? directoryIds.get(directoryPath)! : null;
+      const parentId = directoryPath ? directoryIds.get(directoryPath)! : top;
       const filename = file.parts.at(-1)!;
       const fallbackTitle = filename.replace(/\.md$/i, "").trim() || "Untitled";
-      const title = markdownImportTitle(file.source, fallbackTitle);
-      await insertPage(file.normalized, title, parentId, markdownToContent(file.source));
+      const { icon, title } = markdownImportIcon(markdownImportTitle(file.source, fallbackTitle));
+      await insertPage(file.normalized, title, parentId, markdownToContent(file.source), icon);
     }
     return result;
   });
@@ -400,7 +470,7 @@ async function importMarkdown({ db, origin, request, companyId, userId }: Contex
 
 async function exportMarkdown(context: Context, pageId: string) {
   const { page } = await pageFor(context.db, context.companyId, context.userId, pageId, "viewer");
-  const markdown = contentToMarkdown(page.title, sanitizeContent(page.content));
+  const markdown = contentToMarkdown(page.title, sanitizeContent(page.content), page.icon);
   const basename = page.slug.replace(/[^A-Za-z0-9._-]/g, "-") || "page";
   const filename = `${page.title || "Untitled"}.md`;
   return new Response(markdown, { headers: {
@@ -506,47 +576,60 @@ function publicBlocks(value: unknown): string {
   return output;
 }
 
-export function publicPageDocument(title: string, content: unknown): string {
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>${escapeHtml(title || "Untitled")} · Neander Team Wiki</title><style>
-    :root{font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#27272a;background:#fff;font-size:16px;line-height:1.7}*{box-sizing:border-box}body{margin:0}.page{max-width:820px;margin:0 auto;padding:48px 28px 80px}header{display:flex;justify-content:space-between;align-items:center;gap:20px;margin-bottom:38px;color:#71717a;font-size:13px}.brand{font-weight:600;color:#52525b}.print{border:1px solid #d4d4d8;border-radius:7px;background:#fff;color:#27272a;padding:9px 13px;font:inherit;font-size:13px;cursor:pointer}.print:hover{background:#f4f4f5}h1{font-size:clamp(30px,5vw,42px);line-height:1.15;letter-spacing:-.04em;margin:0 0 36px}h2,h3,h4,h5,h6{line-height:1.3;margin:1.8em 0 .55em}p{margin:.7em 0}a{color:#2563eb}blockquote{margin:1.2em 0;border-left:3px solid #d4d4d8;padding:2px 0 2px 18px;color:#52525b}pre{overflow:auto;padding:16px;border-radius:8px;background:#f4f4f5;font-size:.9em}code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;background:#f4f4f5;padding:.12em .3em;border-radius:4px}pre code{padding:0;background:none}figure{margin:1.4em 0}figure img{display:block;max-width:100%;height:auto;border-radius:7px}figcaption,.attachment-note{font-size:13px;color:#71717a}.table-wrap{overflow-x:auto}table{border-collapse:collapse;width:100%;margin:1em 0}th,td{border:1px solid #e4e4e7;padding:8px 10px;text-align:left;vertical-align:top}th{background:#f4f4f5}li{padding-left:3px}input[type=checkbox]{accent-color:#2563eb}@media(max-width:600px){.page{padding:28px 20px 56px}header{margin-bottom:28px}}@media print{.page{max-width:none;padding:0 12mm}header{display:none}a{color:inherit;text-decoration:none}body{font-size:11pt}h1,h2,h3{break-after:avoid}img,table,blockquote,pre{break-inside:avoid}}
-  </style></head><body><main class="page"><header><span class="brand">Neander Team Wiki · Public page</span><button class="print" type="button" onclick="window.print()">Save as PDF</button></header><article><h1>${escapeHtml(title || "Untitled")}</h1>${publicBlocks(sanitizeContent(content))}</article></main></body></html>`;
+// The icon is drawn into the page, so the public page asks nothing of another server.
+export function publicPageDocument(title: string, content: unknown, icon?: string | null): string {
+  const sign = readIcon(icon), drawn = !sign ? "" : "emoji" in sign ? escapeHtml(sign.emoji) : iconSvg(sign.name, sign.color);
+  const picture = iconPicture(icon);
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>${escapeHtml(title || "Untitled")} · Neander Team Wiki</title>${picture ? `<link rel="icon" href="${escapeHtml(picture)}">` : ""}<style>
+    :root{font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#27272a;background:#fff;font-size:16px;line-height:1.7}*{box-sizing:border-box}body{margin:0}.page{max-width:820px;margin:0 auto;padding:48px 28px 80px}header{display:flex;justify-content:space-between;align-items:center;gap:20px;margin-bottom:38px;color:#71717a;font-size:13px}.brand{font-weight:600;color:#52525b}.print{border:1px solid #d4d4d8;border-radius:7px;background:#fff;color:#27272a;padding:9px 13px;font:inherit;font-size:13px;cursor:pointer}.print:hover{background:#f4f4f5}h1{font-size:clamp(30px,5vw,42px);line-height:1.15;letter-spacing:-.04em;margin:0 0 36px}.sign{font-size:64px;line-height:1.1;margin:0 0 16px}.sign svg{display:block;width:60px;height:60px}h2,h3,h4,h5,h6{line-height:1.3;margin:1.8em 0 .55em}p{margin:.7em 0}a{color:#2563eb}blockquote{margin:1.2em 0;border-left:3px solid #d4d4d8;padding:2px 0 2px 18px;color:#52525b}pre{overflow:auto;padding:16px;border-radius:8px;background:#f4f4f5;font-size:.9em}code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;background:#f4f4f5;padding:.12em .3em;border-radius:4px}pre code{padding:0;background:none}figure{margin:1.4em 0}figure img{display:block;max-width:100%;height:auto;border-radius:7px}figcaption,.attachment-note{font-size:13px;color:#71717a}.table-wrap{overflow-x:auto}table{border-collapse:collapse;width:100%;margin:1em 0}th,td{border:1px solid #e4e4e7;padding:8px 10px;text-align:left;vertical-align:top}th{background:#f4f4f5}li{padding-left:3px}input[type=checkbox]{accent-color:#2563eb}@media(max-width:600px){.page{padding:28px 20px 56px}header{margin-bottom:28px}}@media print{.page{max-width:none;padding:0 12mm}header{display:none}a{color:inherit;text-decoration:none}body{font-size:11pt}h1,h2,h3{break-after:avoid}img,table,blockquote,pre{break-inside:avoid}}
+  </style></head><body><main class="page"><header><span class="brand">Neander Team Wiki · Public page</span><button class="print" type="button" onclick="window.print()">Save as PDF</button></header><article>${drawn ? `<div class="sign" aria-hidden="true">${drawn}</div>` : ""}<h1>${escapeHtml(title || "Untitled")}</h1>${publicBlocks(sanitizeContent(content))}</article></main></body></html>`;
 }
 
 // Opening a page records it in the caller's recent pages. Breadcrumbs list only ancestors the caller can view.
 async function view({ db, companyId, userId }: Context, pageId: string) {
   const { page, role } = await pageFor(db, companyId, userId, pageId, "viewer");
   const roles = await visibleRoles(db, companyId, userId);
-  const breadcrumbs: { id: string; title: string }[] = [];
+  const breadcrumbs: { id: string; title: string; icon: string | null }[] = [];
   const seen = new Set<string>();
   let parentId = page.parentId;
-  while (parentId && !seen.has(parentId) && seen.size < 256) {
+  while (parentId && !seen.has(parentId) && seen.size < maxDepth) {
     seen.add(parentId);
-    const [parent] = await db.select({ id: pages.id, title: pages.title, parentId: pages.parentId }).from(pages).where(and(eq(pages.companyId, companyId), eq(pages.id, parentId)));
+    const [parent] = await db.select({ id: pages.id, title: pages.title, icon: pages.icon, parentId: pages.parentId }).from(pages).where(and(eq(pages.companyId, companyId), eq(pages.id, parentId)));
     if (!parent) break;
-    if (roles.has(parent.id)) breadcrumbs.unshift({ id: parent.id, title: parent.title });
+    if (roles.has(parent.id)) breadcrumbs.unshift({ id: parent.id, title: parent.title, icon: parent.icon });
     parentId = parent.parentId;
   }
   await db.insert(pageVisits).values({ companyId, userId, pageId }).onConflictDoUpdate({ target: [pageVisits.companyId, pageVisits.userId, pageVisits.pageId], set: { visitedAt: new Date() } });
   const [favorite] = await db.select({ pageId: pageFavorites.pageId }).from(pageFavorites)
     .where(and(eq(pageFavorites.companyId, companyId), eq(pageFavorites.userId, userId), eq(pageFavorites.pageId, pageId)));
   return json({
-    page: { id: page.id, title: page.title, slug: page.slug, spaceId: page.spaceId, parentId: page.parentId && roles.has(page.parentId) ? page.parentId : null,
+    page: { id: page.id, title: page.title, icon: page.icon, slug: page.slug, parentId: page.parentId && roles.has(page.parentId) ? page.parentId : null,
       ownerId: page.ownerId, content: page.content, revision: page.revision, inherits: page.inherits, updatedAt: page.updatedAt, role, favorite: !!favorite,
       tags: await pageTagsOf(db, companyId, pageId), review: await reviewInfo(db, companyId, page) },
     breadcrumbs,
   });
 }
 
+// PATCH pages/:id changes the title, the icon or both.
 async function rename({ db, request, companyId, userId }: Context, pageId: string) {
   const body = await bodyOf(request);
-  const title = titleOf(body.title);
-  await db.transaction(async tx => {
-    await pageFor(tx, companyId, userId, pageId, "editor");
-    await tx.update(pages).set({ title, updatedAt: new Date() }).where(and(eq(pages.companyId, companyId), eq(pages.id, pageId)));
-    await audit(tx, companyId, userId, "page.renamed", pageId);
-    await recordActivity(tx, companyId, pageId, userId, "renamed", title);
+  const icon = body.icon === undefined ? undefined : iconOf(body.icon);
+  const title = body.title === undefined && icon !== undefined ? undefined : titleOf(body.title);
+  const saved = await db.transaction(async tx => {
+    const { page } = await pageFor(tx, companyId, userId, pageId, "editor");
+    const renamed = title !== undefined && page.title !== title, redrawn = icon !== undefined && page.icon !== icon;
+    if (renamed || redrawn) await tx.update(pages).set({ ...renamed ? { title } : {}, ...redrawn ? { icon } : {}, updatedAt: new Date() }).where(and(eq(pages.companyId, companyId), eq(pages.id, pageId)));
+    // Titles save while someone types and icons are tried out, so changes shortly after each other are one entry in the log.
+    for (const action of [renamed && "page.renamed", redrawn && "page.icon_changed"]) {
+      if (!action) continue;
+      const [recent] = await tx.select({ id: auditEvents.id }).from(auditEvents).where(and(eq(auditEvents.companyId, companyId), eq(auditEvents.actor, userId),
+        eq(auditEvents.action, action), eq(auditEvents.target, pageId), gt(auditEvents.timestamp, new Date(Date.now() - 10 * 60_000)))).limit(1);
+      if (!recent) await audit(tx, companyId, userId, action, pageId);
+    }
+    if (renamed) await recordActivity(tx, companyId, pageId, userId, "renamed", title);
+    return { title: title ?? page.title, icon: icon === undefined ? page.icon : icon };
   });
-  return json({ ok: true, title });
+  return json({ ok: true, ...saved });
 }
 
 // Autosave. A stale baseRevision never overwrites: the caller gets 409 with the server's version and their own
@@ -609,8 +692,8 @@ async function duplicate({ db, origin, companyId, userId }: Context, pageId: str
       const copyId = copies.get(id)!;
       const isRoot = id === pageId;
       const title = isRoot ? `Copy of ${original.title || "Untitled"}`.slice(0, 200) : original.title;
-      await tx.insert(pages).values({ id: copyId, companyId, spaceId: page.spaceId, parentId: isRoot ? page.parentId : copies.get(original.parentId!)!, ownerId: userId, title, slug: newSlug(title),
-        position: isRoot ? await nextPosition(tx, companyId, page.parentId, page.spaceId) : original.position, inherits: original.inherits, content: original.content, revision: 1 });
+      await tx.insert(pages).values({ id: copyId, companyId, spaceId: page.spaceId, parentId: isRoot ? page.parentId : copies.get(original.parentId!)!, ownerId: userId, title, icon: original.icon, slug: newSlug(title),
+        position: isRoot ? await nextPosition(tx, companyId, page.parentId) : original.position, inherits: original.inherits, content: original.content, revision: 1 });
       await tx.insert(pageRevisions).values({ companyId, pageId: copyId, revision: 1, content: original.content, authorId: userId });
       await syncLinks(tx, companyId, copyId, original.content, origin);
       if (!original.inherits) {
@@ -627,17 +710,18 @@ async function duplicate({ db, origin, companyId, userId }: Context, pageId: str
   return json(result);
 }
 
-// Move, reorder or nest. Only parent, space and position change, so the page keeps its own sharing settings and
-// restricted descendants stay restricted. Moving to another space carries the whole subtree into that space.
+// Move, reorder or nest. Only parent and position change, so the page keeps its own sharing settings and
+// restricted descendants stay restricted.
 async function move({ db, request, companyId, userId }: Context, pageId: string, preview = false) {
   const body = await bodyOf(request);
-  const parentId = optionalId(body.parentId, "parentId");
   if (body.position !== undefined && (!Number.isInteger(body.position) || (body.position as number) < 0)) fail(400, "position must be a whole number of 0 or more.");
   const result = await db.transaction(async tx => {
     await lockSharing(tx, companyId);
     const { page } = await pageFor(tx, companyId, userId, pageId, "viewer");
     await guardSubtree(tx, companyId, userId, pageId);
-    let spaceId = body.spaceId === undefined ? page.spaceId : optionalId(body.spaceId, "spaceId");
+    let { parentId, spaceId } = await placeOf(tx, companyId, body);
+    // A page that is at the top already and only changes its place there keeps what it has.
+    if (!parentId && !page.parentId) spaceId = page.spaceId;
     if (parentId && uuidPattern.test(parentId)) {
       if (!await effectiveRole(tx, companyId, userId, parentId)) return notFound();
       const [parent] = await tx.select({ spaceId: pages.spaceId }).from(pages).where(and(eq(pages.companyId, companyId), eq(pages.id, parentId)));
@@ -646,7 +730,7 @@ async function move({ db, request, companyId, userId }: Context, pageId: string,
     const check = await canMove(tx, companyId, userId, pageId, { parentId, spaceId });
     if (!check.ok) {
       if (check.reason.includes("not found")) fail(404, check.reason);
-      fail(check.reason.startsWith("A page cannot") ? 409 : check.reason.includes("different space") ? 400 : 403, check.reason);
+      fail(check.reason.startsWith("A page cannot") ? 409 : 403, check.reason);
     }
     const impact = await moveImpact(tx, companyId, pageId, { parentId, spaceId });
     if (preview) return impact;
@@ -656,14 +740,14 @@ async function move({ db, request, companyId, userId }: Context, pageId: string,
       const ids = await subtree(tx, companyId, pageId);
       await tx.update(pages).set({ spaceId }).where(and(eq(pages.companyId, companyId), inArray(pages.id, ids)));
     }
-    const siblings = (await tx.select({ id: pages.id }).from(pages).where(and(siblingsOf(companyId, parentId, spaceId), ne(pages.id, pageId)))
+    const siblings = (await tx.select({ id: pages.id }).from(pages).where(and(siblingsOf(companyId, parentId), ne(pages.id, pageId)))
       .orderBy(asc(pages.position), asc(pages.createdAt))).map(row => row.id);
     // `beforeId` places the page in front of a sibling the caller can see, so reordering works even when hidden siblings sit in between.
     const before = typeof body.beforeId === "string" ? siblings.indexOf(body.beforeId) : -1;
     const index = before >= 0 ? before : body.position === undefined ? siblings.length : body.position as number;
     siblings.splice(Math.min(index, siblings.length), 0, pageId);
     for (const [position, id] of siblings.entries()) await tx.update(pages).set({ position }).where(and(eq(pages.companyId, companyId), eq(pages.id, id)));
-    await audit(tx, companyId, userId, "page.moved", `${pageId}->${parentId ?? spaceId ?? "company"}`);
+    await audit(tx, companyId, userId, "page.moved", `${pageId}->${parentId ?? "company"}`);
     await recordActivity(tx, companyId, pageId, userId, "moved");
   });
   return json(preview ? result : { ok: true });
@@ -677,13 +761,32 @@ async function archive({ db, companyId, userId }: Context, pageId: string) {
     await guardSubtree(tx, companyId, userId, pageId);
     const ids = await subtree(tx, companyId, pageId, row => !row.archivedRootId);
     await tx.update(pages).set({ archivedAt: new Date(), archivedRootId: pageId }).where(and(eq(pages.companyId, companyId), inArray(pages.id, ids)));
+    // An archived page is not public any more, and neither is anything below it. Restoring does not publish it again.
+    for (const gone of await tx.delete(publicPageSnapshots).where(and(eq(publicPageSnapshots.companyId, companyId), inArray(publicPageSnapshots.pageId, ids))).returning({ id: publicPageSnapshots.pageId })) {
+      await audit(tx, companyId, userId, "page.public_snapshot_revoked", gone.id);
+    }
     await audit(tx, companyId, userId, "page.archived", pageId);
     await recordActivity(tx, companyId, pageId, userId, "archived");
   });
   return json({ ok: true });
 }
 
-// Restores the whole archived subtree. If its old parent is gone or still archived, it returns at the top of its space.
+// What a page without settings of its own follows: the nearest page above with a list of people, or what the page at the top has.
+async function followed(db: Db, companyId: string, parentId: string | null): Promise<{ inherits: boolean; spaceId: string | null; from: string | null }> {
+  const seen = new Set<string>();
+  while (parentId && !seen.has(parentId) && seen.size < maxDepth) {
+    seen.add(parentId);
+    const [parent] = await db.select({ id: pages.id, parentId: pages.parentId, spaceId: pages.spaceId, inherits: pages.inherits }).from(pages).where(and(eq(pages.companyId, companyId), eq(pages.id, parentId)));
+    if (!parent) break;
+    if (!parent.inherits) return { inherits: false, spaceId: null, from: parent.id };
+    if (!parent.parentId) return { inherits: true, spaceId: parent.spaceId, from: null };
+    parentId = parent.parentId;
+  }
+  return { inherits: false, spaceId: null, from: null };
+}
+
+// Restores the whole archived subtree. If its old parent is gone or still archived, it returns at the top,
+// open to the same people as in its old place.
 async function restore({ db, companyId, userId }: Context, pageId: string) {
   const result = await db.transaction(async tx => {
     await lockSharing(tx, companyId);
@@ -693,10 +796,13 @@ async function restore({ db, companyId, userId }: Context, pageId: string) {
     const [page] = await tx.select({ rootId: pages.archivedRootId }).from(pages).where(and(eq(pages.companyId, companyId), eq(pages.id, pageId)));
     const rootId = page.rootId!;
     await tx.update(pages).set({ archivedAt: null, archivedRootId: null }).where(and(eq(pages.companyId, companyId), eq(pages.archivedRootId, rootId)));
-    const [root] = await tx.select({ parentId: pages.parentId, spaceId: pages.spaceId }).from(pages).where(and(eq(pages.companyId, companyId), eq(pages.id, rootId)));
+    const [root] = await tx.select({ parentId: pages.parentId, inherits: pages.inherits }).from(pages).where(and(eq(pages.companyId, companyId), eq(pages.id, rootId)));
     const [parent] = root.parentId ? await tx.select({ archivedAt: pages.archivedAt }).from(pages).where(and(eq(pages.companyId, companyId), eq(pages.id, root.parentId))) : [];
     if (root.parentId && (!parent || parent.archivedAt)) {
-      await tx.update(pages).set({ parentId: null, position: await nextPosition(tx, companyId, null, root.spaceId) }).where(and(eq(pages.companyId, companyId), eq(pages.id, rootId)));
+      const { inherits, spaceId, from } = root.inherits ? await followed(tx, companyId, root.parentId) : { inherits: false, spaceId: null, from: null };
+      await tx.update(pages).set({ parentId: null, inherits, spaceId, position: await nextPosition(tx, companyId, null) }).where(and(eq(pages.companyId, companyId), eq(pages.id, rootId)));
+      const grants = from ? await tx.select().from(pageGrants).where(and(eq(pageGrants.companyId, companyId), eq(pageGrants.pageId, from))) : [];
+      if (grants.length) await tx.insert(pageGrants).values(grants.map(({ principalType, principalId, role }) => ({ id: randomUUID(), companyId, pageId: rootId, principalType, principalId, role })));
     }
     await audit(tx, companyId, userId, "page.restored", rootId);
     await recordActivity(tx, companyId, rootId, userId, "restored");
@@ -707,7 +813,7 @@ async function restore({ db, companyId, userId }: Context, pageId: string) {
 
 // Trash: archived pages (subtree roots only) that the caller may restore.
 async function trash({ db, companyId, userId }: Context) {
-  const roots = await db.select({ id: pages.id, title: pages.title, spaceId: pages.spaceId, archivedAt: pages.archivedAt }).from(pages)
+  const roots = await db.select({ id: pages.id, title: pages.title, icon: pages.icon, archivedAt: pages.archivedAt }).from(pages)
     .where(and(eq(pages.companyId, companyId), eq(pages.archivedRootId, pages.id))).orderBy(desc(pages.archivedAt));
   const allowed = [];
   for (const root of roots) if (await canRestore(db, companyId, userId, root.id)) allowed.push(root);
@@ -715,12 +821,15 @@ async function trash({ db, companyId, userId }: Context) {
 }
 
 // Page sharing: effective page editors only. `inherits: true` drops the page's own grants and follows its parent again.
+const accessSign = (inherits: boolean, grants: { principalType: string; principalId: string; role: string }[]) =>
+  createHash("sha256").update(JSON.stringify([inherits, grants.map(grant => [grant.principalType, grant.principalId, grant.role].join(" ")).sort()])).digest("hex").slice(0, 24);
 async function pageGrantRoute({ db, request, method, companyId, userId }: Context, pageId: string) {
   if (method === "GET") {
     const { page, role } = await pageFor(db, companyId, userId, pageId, "viewer");
     const canManage = role === "editor";
     const membership = await activeMember(db, companyId, userId);
-    return json({ inherits: page.inherits, role, workspaceRole: membership?.role, canManage, grants: canManage ? await describeGrants(db, companyId, eq(pageGrants.pageId, pageId)) : [], inherited: await inheritedAccess(db, companyId, userId, page, canManage) });
+    const own = canManage ? await describeGrants(db, companyId, eq(pageGrants.pageId, pageId)) : [];
+    return json({ inherits: page.inherits, role, workspaceRole: membership?.role, canManage, grants: own, ...canManage ? { sign: accessSign(page.inherits, own) } : {}, inherited: await inheritedAccess(db, companyId, userId, page, canManage) });
   }
   const body = await bodyOf(request);
   if (typeof body.inherits !== "boolean") fail(400, "inherits must be true or false.");
@@ -728,9 +837,14 @@ async function pageGrantRoute({ db, request, method, companyId, userId }: Contex
   await db.transaction(async tx => {
     await lockSharing(tx, companyId);
     await pageFor(tx, companyId, userId, pageId, "editor");
-    const grants = body.inherits ? [] : await grantList(tx, companyId, body.grants);
+    const grants = body.inherits ? [] : await grantList(tx, companyId, body.grants, eq(pageGrants.pageId, pageId));
     const before = await tx.select({ principalType: pageGrants.principalType, principalId: pageGrants.principalId, role: pageGrants.role }).from(pageGrants)
       .where(and(eq(pageGrants.companyId, companyId), eq(pageGrants.pageId, pageId)));
+    // `seen` is what the person had in front of them. If somebody else saved in between, nobody's choice is overwritten unseen.
+    if (body.seen !== undefined) {
+      const [now] = await tx.select({ inherits: pages.inherits }).from(pages).where(and(eq(pages.companyId, companyId), eq(pages.id, pageId)));
+      if (body.seen !== accessSign(now.inherits, before)) fail(409, "Somebody else changed who can open this page in the meantime. Here is how it is now.");
+    }
     await tx.delete(pageGrants).where(and(eq(pageGrants.companyId, companyId), eq(pageGrants.pageId, pageId)));
     if (grants.length) await tx.insert(pageGrants).values(grants.map(grant => ({ id: randomUUID(), companyId, pageId, ...grant })));
     await tx.update(pages).set({ inherits: body.inherits as boolean }).where(and(eq(pages.companyId, companyId), eq(pages.id, pageId)));
@@ -743,53 +857,11 @@ async function pageGrantRoute({ db, request, method, companyId, userId }: Contex
   return json({ ok: true });
 }
 
-// Space sharing: admins, or members who already hold an explicit editor grant on the space. An open space
-// (no grants) gives every member editor access to its pages, but only admins can first restrict it.
-// Saving an empty list reopens the space to all active members.
-async function spaceGrants({ db, request, method, companyId, userId, admin, parts }: Context) {
-  const spaceId = parts[1];
-  const allowed = async (tx: Db) => {
-    const [space] = await tx.select({ id: spaces.id }).from(spaces).where(and(eq(spaces.companyId, companyId), eq(spaces.id, spaceId)));
-    if (!space) return notFound("Space");
-    const [membership] = await tx.select({ role: memberships.role }).from(memberships).where(and(eq(memberships.companyId, companyId), eq(memberships.userId, userId), eq(memberships.status, "active")));
-    if (!membership) return notFound("Space");
-    if (membership.role === "admin") return true;
-    const [existing] = await tx.select({ id: pageGrants.id }).from(pageGrants).where(and(eq(pageGrants.companyId, companyId), eq(pageGrants.spaceId, spaceId))).limit(1);
-    const role = await spaceRole(tx, companyId, userId, spaceId);
-    if (!role) notFound("Space");
-    if (!existing || role !== "editor") fail(403, "Only space editors or administrators can change space sharing.");
-    return false;
-  };
-  if (method === "GET") {
-    const [space] = await db.select({ id: spaces.id }).from(spaces).where(and(eq(spaces.companyId, companyId), eq(spaces.id, spaceId)));
-    if (!space) return notFound("Space");
-    const role = await spaceRole(db, companyId, userId, spaceId);
-    if (!admin && !role) return notFound("Space");
-    const grants = await describeGrants(db, companyId, eq(pageGrants.spaceId, spaceId));
-    const canManage = admin || (grants.length > 0 && role === "editor");
-    const membership = await activeMember(db, companyId, userId);
-    return json({ inherits: false, role, workspaceRole: membership?.role, canManage, workspaceAccess: !grants.length, grants: canManage ? grants : [] });
-  }
-  if (method !== "PUT") return notFound("Space");
-  await allowed(db);
-  const body = await bodyOf(request);
-  await db.transaction(async tx => {
-    await lockSharing(tx, companyId);
-    const managingAsAdmin = await allowed(tx);
-    const grants = await grantList(tx, companyId, body.grants);
-    await tx.delete(pageGrants).where(and(eq(pageGrants.companyId, companyId), eq(pageGrants.spaceId, spaceId)));
-    if (grants.length) await tx.insert(pageGrants).values(grants.map(grant => ({ id: randomUUID(), companyId, spaceId, ...grant })));
-    if (!managingAsAdmin && await spaceRole(tx, companyId, userId, spaceId) !== "editor" && body.confirmSelfLockout !== true) fail(409, "These settings remove your space edit access. Confirm self-lockout to save; you may be unable to undo this change.");
-    await audit(tx, companyId, userId, "space.grants_changed", spaceId);
-  });
-  return json({ ok: true });
-}
-
 // Favorites and recents are per user; lists only ever include pages the caller can currently view.
 async function favorites({ db, method, companyId, userId, parts }: Context) {
   if (parts.length === 1 && method === "GET") {
     const roles = await visibleRoles(db, companyId, userId);
-    const rows = await db.select({ id: pages.id, title: pages.title, spaceId: pages.spaceId }).from(pageFavorites)
+    const rows = await db.select({ id: pages.id, title: pages.title, icon: pages.icon }).from(pageFavorites)
       .innerJoin(pages, and(eq(pages.companyId, pageFavorites.companyId), eq(pages.id, pageFavorites.pageId)))
       .where(and(eq(pageFavorites.companyId, companyId), eq(pageFavorites.userId, userId))).orderBy(desc(pageFavorites.createdAt));
     return json({ pages: rows.filter(row => roles.has(row.id)) });
@@ -810,7 +882,7 @@ async function favorites({ db, method, companyId, userId, parts }: Context) {
 
 async function recent({ db, companyId, userId }: Context) {
   const roles = await visibleRoles(db, companyId, userId);
-  const rows = await db.select({ id: pages.id, title: pages.title, spaceId: pages.spaceId, visitedAt: pageVisits.visitedAt }).from(pageVisits)
+  const rows = await db.select({ id: pages.id, title: pages.title, icon: pages.icon, visitedAt: pageVisits.visitedAt }).from(pageVisits)
     .innerJoin(pages, and(eq(pages.companyId, pageVisits.companyId), eq(pages.id, pageVisits.pageId)))
     .where(and(eq(pageVisits.companyId, companyId), eq(pageVisits.userId, userId))).orderBy(desc(pageVisits.visitedAt)).limit(100);
   return json({ pages: rows.filter(row => roles.has(row.id)).slice(0, 20) });
@@ -880,4 +952,22 @@ async function download({ db, uploadDir, databaseUploads, companyId, userId, par
     "Content-Disposition": `${inline ? "inline" : "attachment"}; filename="${fallback}"; filename*=UTF-8''${encodeURIComponent(file.filename)}`,
     "Content-Length": String(data.length), "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'; sandbox",
   } });
+}
+
+// The cards of Home: the pages this person opened last, and those changed last, with their first words. Only pages the caller can view.
+const homeCards = 60, firstWords = 160;
+async function home({ db, companyId, userId }: Context) {
+  const roles = await visibleRoles(db, companyId, userId);
+  const visits = (await db.select({ id: pageVisits.pageId, visitedAt: pageVisits.visitedAt }).from(pageVisits)
+    .where(and(eq(pageVisits.companyId, companyId), eq(pageVisits.userId, userId))).orderBy(desc(pageVisits.visitedAt))).filter(row => roles.has(row.id)).slice(0, homeCards);
+  const changed = (await db.select({ id: pages.id }).from(pages).where(and(eq(pages.companyId, companyId), isNull(pages.archivedAt))).orderBy(desc(pages.updatedAt), asc(pages.id)))
+    .filter(row => roles.has(row.id)).slice(0, homeCards);
+  const ids = [...new Set([...visits, ...changed].map(row => row.id))];
+  if (!ids.length) return json({ visited: [], updated: [] });
+  const rows = await db.select({ id: pages.id, title: pages.title, icon: pages.icon, updatedAt: pages.updatedAt, words: sql<string | null>`left(${pages.searchText}, 600)`,
+    content: sql<unknown[] | null>`case when ${pages.searchText} is null then ${pages.content} end` }).from(pages)
+    .where(and(eq(pages.companyId, companyId), isNull(pages.archivedAt), inArray(pages.id, ids)));
+  const people = await lastChanges(db, companyId, rows);
+  const cards = new Map(rows.map(({ words, content, ...row }) => [row.id, { ...row, words: [...(words ?? searchTextOf(content)).replace(/\s+/g, " ").trim()].slice(0, firstWords).join(""), changedBy: people.get(row.id) ?? null }]));
+  return json({ visited: visits.flatMap(row => cards.has(row.id) ? [{ ...cards.get(row.id)!, visitedAt: row.visitedAt }] : []), updated: changed.flatMap(row => cards.get(row.id) ?? []) });
 }

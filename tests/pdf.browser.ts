@@ -133,12 +133,13 @@ test("pdf: authenticated image and table survive real page print styles and head
         document.documentElement.dataset.decodedForPrint = "true";
       };
     });
-    await page.getByRole("button", { name: "PDF", exact: true }).click();
+    await page.getByRole("button", { name: "Page actions", exact: true }).click();
+    await page.getByRole("menuitem", { name: "PDF", exact: true }).click();
     await page.waitForFunction(() => document.documentElement.dataset.printedAfterDecode !== undefined);
     assert.equal(await page.locator("html").getAttribute("data-printed-after-decode"), "true");
     await page.setViewportSize({ width: 718, height: 1047 });
     await page.emulateMedia({ media: "print" });
-    assert.equal(await page.locator(".pw-topbar").isVisible(), false);
+    assert.equal(await page.locator('[data-ui="shell-header"]').isVisible(), false);
     assert.equal(await image.isVisible(), true);
     const table = editor.locator("table");
     await table.waitFor();

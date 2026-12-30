@@ -114,7 +114,7 @@ test("print layout contains image bounds, wide-column wrapping and multipage tab
   const view = readFileSync(new URL("../src/PageView.tsx", import.meta.url), "utf8");
   assert.match(view, /import "\.\/print.css"/);
   assert.match(view, /await printPage\(root, \(\) => window.print\(\), \{ signal: controller.signal \}\)/);
-  assert.match(view, /PDF could not be prepared/);
+  assert.match(view, /The PDF could not be made/);
 });
 
 test("A-20 print rules hide the whole Backlinks section and editor UI, not authored content", () => {
@@ -132,7 +132,7 @@ test("A-20 print rules hide the whole Backlinks section and editor UI, not autho
     });
   });
   assert.deepEqual(hiddenSelectors.sort(), [
-    ".pw-backlinks", ".pw-editor > .pw-page-tools", ".pw-editor > .wiki-notice", ".pw-editor-loading",
+    ".pw-backlinks", ".pw-editor > .pw-page-tools", '.pw-editor > [role="alert"]', ".pw-editor-loading",
     '.pw-page button:not([role="checkbox"])', ".bn-toolbar", ".bn-side-menu", ".bn-suggestion-menu", ".bn-panel",
     ".bn-table-handle", ".bn-table-cell-handle", ".bn-extend-button", ".pw-editor .bn-resize-handle", ".pw-editor .bn-add-file-button",
   ].sort());
@@ -141,5 +141,5 @@ test("A-20 print rules hide the whole Backlinks section and editor UI, not autho
   assert.ok(placeholder?.type === "rule");
   assert.ok(placeholder.nodes.some(node => node.type === "decl" && node.prop === "content" && node.value === "none" && node.important));
   const tools = readFileSync(new URL("../src/PageTools.tsx", import.meta.url), "utf8");
-  assert.match(tools, /<section className="pw-page-tools pw-backlinks" aria-label="Backlinks">[\s\S]*?Refresh backlinks[\s\S]*?<\/section>/);
+  assert.match(tools, /<section className="pw-page-tools pw-backlinks" aria-label="Pages that link here">[\s\S]*?<\/section>/);
 });

@@ -85,6 +85,34 @@
       "when": 1795478411000,
       "tag": "0011_managed_email",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1798588800000,
+      "tag": "0012_invitation_cancel",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1798675200000,
+      "tag": "0013_profiles",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1798761600000,
+      "tag": "0014_page_icons",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1798761660000,
+      "tag": "0015_spaces_to_pages",
+      "breakpoints": true
     }
   ]
 }

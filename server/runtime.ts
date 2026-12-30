@@ -8,10 +8,11 @@ import { createMailProvider } from "./mail.ts";
 import { createManagedEmailApi } from "./managed-email-api.ts";
 import { createManagedMail, processManagedEmail } from "./managed-email.ts";
 import { sweepReviewDueReminders } from "./notifications.ts";
-import { requestLimit } from "./pages.ts";
+import { isRawUpload, requestLimit } from "./pages.ts";
 import { createIdentityPlatform } from "./identity-platform.ts";
 import { authorizedReviewCallback, processReviewBatch, registerReviewSchedule, reviewCallbackPath, reviewCallbackToken } from "./managed-review.ts";
 
+const maxDiscarded = 100 * 1024 * 1024;
 type Store = Awaited<ReturnType<typeof openConfiguredDatabase>>;
 const runtimeGlobal = globalThis as typeof globalThis & { wikiDatabase?: Promise<Store> };
 
@@ -129,8 +130,13 @@ export async function createRuntime() {
         const limit = requestLimit(incoming.method || "GET", pathname);
         for await (const chunk of incoming) {
           bytes += chunk.length;
-          if (bytes > limit) { outgoing.writeHead(413, { "Content-Type": "application/json" }); outgoing.end(JSON.stringify({ message: "Request is too large." })); return; }
-          chunks.push(Buffer.from(chunk));
+          if (bytes > limit + maxDiscarded) { incoming.destroy(); return; }
+          // Read the rest without keeping it: a browser only shows our answer once it has finished sending.
+          if (bytes <= limit) chunks.push(Buffer.from(chunk)); else chunks.length = 0;
+        }
+        if (bytes > limit) {
+          const message = isRawUpload(incoming.method || "GET", pathname) ? "Files can be up to 10 MB." : "Request is too large.";
+          outgoing.writeHead(413, { "Content-Type": "application/json" }).end(JSON.stringify({ message })); return;
         }
         const headers = new Headers();
         for (const [name, value] of Object.entries(incoming.headers)) {
