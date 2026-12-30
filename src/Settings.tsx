@@ -9,7 +9,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent } from "@/components/ui/tabs";
-import { api, pictureText, pictureUrl, type Identity, type Member, type Workspace, type WorkspaceRole } from "./api";
+import { api, apiPathSegment, pictureText, pictureUrl, type Identity, type Member, type Workspace, type WorkspaceRole } from "./api";
 import { AuditLog } from "./AuditLog";
 import { collabApi } from "./collabApi";
 import { ConfirmDialog, ListSearch, matches, MoreMenu, NameDialog, Pager, Problem, Status, TableFrame, type Tone } from "./controls";
@@ -52,7 +52,7 @@ type Part = Props & { base: string; admin: boolean; workspace: Workspace; /** Ru
 
 export function Settings(props: Props) {
   const { address, identity, companyId, workspace, refresh, reload } = props, admin = identity.companies.find(item => item.companyId === companyId)?.role === "admin", section = sectionOf(address, admin), title = allowed(admin).find(([key]) => key === section)![1];
-  const base = `/api/companies/${companyId}`;
+  const base = `/api/companies/${apiPathSegment(companyId)}`;
   async function change(path: string, method: string, body?: unknown, done?: string) {
     try { await api(base + path, method, body ?? {}); if (done) toast(done); } finally { if (await refresh()) await reload(); }
   }

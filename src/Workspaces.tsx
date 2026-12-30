@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
-import { api, type Identity } from "./api";
+import { decodePageReference } from "../server/page-reference.ts";
+import { api, apiPathSegment, type Identity } from "./api";
 import { AppLoader } from "./house/motion";
 import { PagesWorkspace } from "./PagesWorkspace";
 import { hasUnsavedPages, saveAllPages, takeUnsaved } from "./pageSaver";
@@ -12,7 +13,7 @@ import { NewWorkspaceDialog, WorkspaceMenu } from "./WorkspaceSwitcher";
 type Go = (path: string, options?: { replace?: boolean }) => void;
 const askedIn = (address: string) => new URLSearchParams(address.split("?")[1] ?? "").get("company");
 const homeOf = (companyId: string) => `/?company=${encodeURIComponent(companyId)}`;
-const pageIn = (address: string) => address.match(/^\/p\/([^/?#]+)/)?.[1];
+const pageIn = (address: string) => decodePageReference(address.match(/^\/p\/([^/?#]+)/)?.[1] ?? "");
 const draft = () => [...document.querySelectorAll<HTMLTextAreaElement>(".pw-panel-form textarea")].some(field => field.value.trim());
 
 /** Decides which workspace this tab shows. The address says it; every step in the browser's history remembers its own.
@@ -28,7 +29,7 @@ export function Workspaces({ identity, address, navigate, refresh, check, logout
   useEffect(() => {
     if (!searching) return;
     let active = true;
-    api<{ companyId: string }>(`/api/me/pages/${reference}`).then(value => value.companyId, () => null).then(companyId => { if (active) setFound({ address, companyId }); });
+    api<{ companyId: string }>(`/api/me/pages/${apiPathSegment(reference)}`).then(value => value.companyId, () => null).then(companyId => { if (active) setFound({ address, companyId }); });
     return () => { active = false; };
   }, [searching, address]);
 
