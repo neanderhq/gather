@@ -5,6 +5,7 @@ import "@fontsource/inter/700.css";
 import { createRoot } from "react-dom/client";
 import "./globals.css";
 import "./house/motion.css";
+import "./house/loader.css";
 import "./house/actions-and-data.css";
 import App from "./App";
 // Last, so the shared look wins over everything before it.

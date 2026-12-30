@@ -195,7 +195,9 @@ async function main() {
     assert.equal((await json(await viewer.get(base))).pages.length,8);
     await json(await viewer.get(`${base}/${restricted.id}`),404);
     await json(await editor.get(`${base}/${restricted.id}`));
-    await json(await viewer.post(base,{data:{title:"Viewer must not create",parentId:fixturePages.at(-1).id}}),404);
+    // A viewer can read this page but not add to it. Of a page they cannot open, they learn nothing.
+    await json(await viewer.post(base,{data:{title:"Viewer must not create",parentId:fixturePages.at(-1).id}}),403);
+    await json(await viewer.post(base,{data:{title:"Viewer must not create",parentId:restricted.id}}),404);
     await json(await admin.post(base,{headers:{origin:"https://other.apps.neander.ai"},data:{title:"Cross-origin must not create",parentId:fixturePages.at(-1).id}}),403);
     await json(await anonymous.post("/api/auth/request-password-reset",{data:{email:"admin@pages.test"}}),mail ? 200 : 503);
     if (mail) {

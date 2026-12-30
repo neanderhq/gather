@@ -5,7 +5,7 @@ import { api, type Identity } from "./api";
 import { AppLoader } from "./house/motion";
 import { PagesWorkspace } from "./PagesWorkspace";
 import { hasUnsavedPages, saveAllPages, takeUnsaved } from "./pageSaver";
-import { copyText, errorMessage, ProductMark, productName } from "./shell";
+import { copyText, errorMessage, RoundMark, productName } from "./shell";
 import { clearToasts, toast } from "./toast";
 import { NewWorkspaceDialog, WorkspaceMenu } from "./WorkspaceSwitcher";
 
@@ -63,7 +63,7 @@ export function Workspaces({ identity, address, navigate, refresh, check, logout
   }
   const open = (id: string, welcome?: string) => void leave(() => { clearToasts(); navigate(homeOf(id)); if (welcome) toast(`“${welcome}” is ready.`); });
 
-  if (searching) return <AppLoader mark={<ProductMark/>} label={`Opening ${productName}`}/>;
+  if (searching) return <AppLoader mark={<RoundMark/>} label={`Opening ${productName}`}/>;
   return <>
     <PagesWorkspace key={companyId} identity={identity} company={company} several={several} missing={missing} address={lost ? homeOf(companyId) : address} navigate={navigate} refresh={refresh} logout={logout}
       menu={(several || identity.canCreateWorkspace) && (({ rail, close }) => <WorkspaceMenu rail={rail} companies={companies} companyId={companyId} canCreate={identity.canCreateWorkspace} onOpen={check} onSwitch={open} onCreate={() => { close(); window.setTimeout(() => setCreating(true)); }}/>)}/>

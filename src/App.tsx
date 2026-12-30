@@ -6,7 +6,7 @@ import { accessRefused, api, ApiError, noWorkspaceLeft, sessionEnded, sessionRes
 import { AppLoader } from "./house/motion";
 import { Workspaces } from "./Workspaces";
 import { forgetPages, hasUnsavedPages, saveAllPages } from "./pageSaver";
-import { errorMessage, ProductMark, productName } from "./shell";
+import { errorMessage, productName, RoundMark } from "./shell";
 import { Toaster } from "./toast";
 
 export default function App() {
@@ -40,7 +40,7 @@ export default function App() {
     return () => { window.removeEventListener(sessionEnded, end); window.removeEventListener(accessRefused, check); };
   }, []);
   useEffect(() => { void refresh().catch(failure => setError(errorMessage(failure))).finally(() => setLoading(false)); const pop = () => setAddress(window.location.pathname + window.location.search); window.addEventListener("popstate", pop); return () => window.removeEventListener("popstate", pop); }, []);
-  if (loading) return <AppLoader mark={<ProductMark/>} label={`Opening ${productName}`}/>;
+  if (loading) return <AppLoader mark={<RoundMark/>} label={`Opening ${productName}`}/>;
   if (error) return <AuthFrame title="We couldn’t open your workspace" description="This is usually over in a moment."><AuthMessage>{error}</AuthMessage><button type="button" data-action="primary" onClick={() => window.location.reload()}>Try again</button></AuthFrame>;
   if (path === "/invite") return <><InvitationScreen identity={identity} refresh={refresh} navigate={navigate} logout={logout}/><Toaster/></>;
   if (path === "/reset-password" || path === "/forgot-password") return <RecoveryScreen reset={path === "/reset-password"} navigate={navigate} key={path}/>;

@@ -7,7 +7,8 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { SecretInput } from "./house/secret-input";
 import { api, noWorkspaceLeft, type Identity, type WorkspaceRole } from "./api";
 import { returnFrom, withReturn } from "./returnTo";
-import { AuthBrand, errorMessage, roleLabel, useTitle } from "./shell";
+import { AppLoader } from "./house/motion";
+import { AuthBrand, errorMessage, roleLabel, RoundMark, useTitle } from "./shell";
 import "./house/auth.css";
 
 type Go = (path: string) => void;
@@ -129,7 +130,7 @@ export function InvitationScreen({ identity, refresh, navigate, logout }: { iden
   }
   if (!invite) return error
     ? <AuthFrame title="This invitation can’t be opened" tab="Invitation" description="Ask the person who invited you to send a new one."><div data-auth-form=""><AuthMessage>{error}</AuthMessage><button type="button" data-action="secondary" onClick={() => navigate(identity ? "/" : "/login")}>{identity ? "Back to your workspace" : "Back to sign in"}</button></div></AuthFrame>
-    : <AuthFrame title="Opening your invitation…" tab="Invitation" description="One moment."/>;
+    : <AppLoader mark={<RoundMark/>} label="Opening your invitation"/>;
   const title = <Company invite={invite}/>;
   if (identity?.companies.some(company => company.companyId === invite.companyId)) return <AuthFrame title={`You’re already in ${invite.companyName}`} tab="Invitation" description="There is nothing left to accept."><div data-auth-form="">{title}<button type="button" data-action="primary" onClick={open}>Open workspace</button></div></AuthFrame>;
   if (identity && identity.user.email !== invite.email) return <AuthFrame title={`Join ${invite.companyName}`} tab="Invitation" description={<>This invitation is for <strong>{invite.email}</strong>.</>}><div data-auth-form="">{title}<AuthMessage kind="notice">You’re signed in as {identity.user.email}. Sign out, then sign in with the invited email address.</AuthMessage><button type="button" data-action="primary" onClick={() => void logout()}>Sign out</button></div></AuthFrame>;

@@ -79,6 +79,7 @@
 
 :root {
   --product-mark: #1e40af;
+  --heart-color: var(--product-mark);
   --brand-accent: #2563eb;
   --background: #ffffff;
   --foreground: #18181b;
@@ -126,6 +127,7 @@
   --content-gap: 1rem;
 }
 .dark {
+  --heart-color: #a1a1aa;
   --brand-accent: #2563eb;
   --background: #09090b;
   --foreground: #fafafa;

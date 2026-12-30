@@ -9,6 +9,8 @@ import type { WorkspaceRole } from "./api";
 // Small pieces every screen uses. The frame itself is house/app-shell.tsx.
 export const productName = "Neander Team Wiki";
 export const ProductMark = () => <BookOpen aria-hidden="true"/>;
+/** The round logo, as in the browser tab. */
+export const RoundMark = () => <svg viewBox="0 0 44 44" aria-hidden="true"><circle cx="22" cy="22" r="22" fill="var(--product-mark)"/><BookOpen x={10} y={10} width={24} height={24} color="#fff"/></svg>;
 
 export function AuthBrand() {
   return <div data-ui="auth-brand" className="inline-flex items-center gap-3">

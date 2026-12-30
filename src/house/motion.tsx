@@ -3,15 +3,39 @@
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { ChevronDown, LoaderCircle } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { LogoLoader } from "./loader"
 
-// Use the app's compact product mark, without the wordmark.
+// One wait can pass through several loaders: the app, then a page, then its editor. The next one goes on
+// where the one before stopped, so the logo neither starts again nor waits a second time to appear.
+const wait = { began: 0, ended: -1000 }
+function goOn(element: HTMLElement | null) {
+  if (!element) return
+  const now = Number(document.timeline?.currentTime ?? performance.now())
+  if (now - wait.ended > 250) wait.began = now
+  // The page around it is there already, so it doesn't rise and fade in again with the logo.
+  else element.closest("[data-page-enter] > *")?.getAnimations?.().forEach(animation => animation.finish())
+  wait.ended = Infinity
+  for (const animation of element.getAnimations?.({ subtree: true }) ?? []) animation.startTime = wait.began
+  return () => { wait.ended = Number(document.timeline?.currentTime ?? performance.now()) }
+}
+
+// Use the app's own round logo, without the wordmark.
 export function AppLoader({ mark, label }: { mark: ReactNode; label: string }) {
-  return (
-    <div data-app-loader="" role="status" className="grid min-h-dvh place-items-center bg-background">
-      <span aria-hidden="true" data-brand-mark="" data-loader="spin" className="grid size-8 place-items-center">{mark}</span>
-      <span className="sr-only">{label}</span>
-    </div>
-  )
+  return <div ref={goOn} data-app-loader="" className="grid min-h-dvh place-items-center bg-background"><LogoLoader mark={mark} label={label} /></div>
+}
+
+// For a whole page inside the shell. The logo stands in the middle of the window below the header, whatever is above it.
+export function PageLoader({ mark, label }: { mark: ReactNode; label: string }) {
+  const place = (element: HTMLElement | null) => {
+    if (!element) return
+    let above = -window.scrollY
+    for (let box: HTMLElement | null = element; box; box = box.offsetParent as HTMLElement | null) above += box.offsetTop
+    const header = document.querySelector<HTMLElement>('[data-ui="shell-header"]')?.offsetHeight ?? 0
+    // It ends just below the rings, so waiting never makes the page scroll.
+    element.style.height = `${Math.max(140, (window.innerHeight + header) / 2 - above + 56)}px`
+    return goOn(element)
+  }
+  return <div ref={place} data-page-loader="" className="grid items-end justify-items-center pb-8"><LogoLoader mark={mark} label={label} /></div>
 }
 
 // Both labels contribute to layout so the action keeps the same width.

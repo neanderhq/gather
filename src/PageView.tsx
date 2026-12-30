@@ -13,12 +13,12 @@ import type { Member } from "./api";
 import { canReviewPage, type TreeAction } from "./pageActions";
 import { ConfirmDialog, MoreMenu, Problem, SearchSelect, Status } from "./controls";
 import { InitialsAvatar } from "./house/initials-avatar";
-import { PanelEnter } from "./house/motion";
+import { PageLoader, PanelEnter } from "./house/motion";
 import { SidePanel } from "./house/side-panel";
 import { IconPicker } from "./IconPicker";
 import { PageIcon } from "./page-icon";
 import { PublicPageDialog } from "./PublicPage";
-import { day, dayTime, EmptyState, LoadingRows, pageTitle, SegmentTabs, tapIcon } from "./shell";
+import { day, dayTime, EmptyState, LoadingRows, pageTitle, RoundMark, SegmentTabs, tapIcon } from "./shell";
 import { PageBacklinks, PageTags } from "./PageTools";
 import { printPage } from "./printPage";
 import { keepSaver, openSaver, PageSaver, waitingSaver } from "./pageSaver";
@@ -26,7 +26,7 @@ import { toast } from "./toast";
 import "./print.css";
 
 // BlockNote is large, so the editor loads on demand the first time a page opens.
-const PageEditor = lazy(() => import("./PageEditor"));
+const loadEditor = () => import("./PageEditor"), PageEditor = lazy(loadEditor);
 const message = (error: unknown) => error instanceof Error ? error.message
   : error && typeof error === "object" && "message" in error && typeof error.message === "string" ? error.message
   : "The page could not be opened. Please try again.";
@@ -121,6 +121,8 @@ class PageEditorBoundary extends Component<{ children: ReactNode; onRetry: () =>
 export function PageView({ api, collab, members, userId, isAdmin, pageId, icon, slot, events }: { api: PagesApi; collab: CollabApi; members: Member[]; userId: string; isAdmin: boolean; pageId: string; /** As the side panel shows it, so a change by somebody else appears here too. */ icon?: string | null; /** Where the actions of the open page go, in the header of the frame. */ slot: HTMLElement | null; events: PageEvents }) {
   const [loaded, setLoaded] = useState<Loaded>({ state: "loading" }), [attempt, setAttempt] = useState(0);
   const threadId = new URLSearchParams(window.location.search).get("thread");
+  // Both at once: the page and what shows it. A failure is shown where the editor stands.
+  useEffect(() => { loadEditor().catch(() => {}); }, []);
   useEffect(() => {
     let active = true;
     setLoaded({ state: "loading" }); events.onCrumbs([]);
@@ -130,7 +132,7 @@ export function PageView({ api, collab, members, userId, isAdmin, pageId, icon, 
     return () => { active = false; };
   }, [api, pageId, attempt]);
   if (loaded.state === "ready") return <PageDocument key={loaded.page.id} api={api} collab={collab} members={members} userId={userId} isAdmin={isAdmin} initialThreadId={threadId} page={loaded.page} icon={icon === undefined ? loaded.page.icon : icon} slot={slot} events={events}/>;
-  if (loaded.state === "loading") return <div className="pw-page"><LoadingRows rows={6} label="Opening the page"/></div>;
+  if (loaded.state === "loading") return <div className="pw-page"><PageLoader mark={<RoundMark/>} label="Opening the page"/></div>;
   if (loaded.state === "missing") return <EmptyState icon={<FileQuestion/>} title="Page not found or you don’t have access" action={<Button variant="outline" onClick={() => events.onOpen("")}>Go to Home</Button>}>It may be in the archive, or nobody has shared it with you yet. Ask a colleague to share it if you need it.</EmptyState>;
   return <Problem retry={() => setAttempt(value => value + 1)}>{loaded.message}</Problem>;
 }
@@ -318,7 +320,7 @@ function PageDocument({ api, collab, members, userId, isAdmin, initialThreadId, 
       </div>
   </section>}
     {early !== null && <textarea ref={earlyField} className="pw-early" aria-label="Page content" value={early} onChange={event => { const text = event.target.value; setEarly(text); saver.editText([...(text ? text.split("\n").map(line => ({ type: "paragraph", content: line ? [{ type: "text", text: line, styles: {} }] : [] })) : []), ...beforeEarly.current]); }}/>}
-    <PageEditorBoundary key={editorKey} onRetry={() => setEditorKey(value => value + 1)}><Suspense fallback={<EditorFallback/>}><PageEditor content={editorContent} editable={canEdit && !conflict} label="Page content" outline takeEarly={takeEarly} onChange={changed} comments={{ api: collab, pageId: page.id, userId, isAdmin, canComment: page.role !== "viewer" && !conflict, prepare: prepareComment, onCreated: () => setPanelOpen(true) }} uploadFile={uploadFile}/></Suspense></PageEditorBoundary>
+    <PageEditorBoundary key={editorKey} onRetry={() => setEditorKey(value => value + 1)}><Suspense fallback={<PageLoader mark={<RoundMark/>} label="Opening the page"/>}><PageEditor content={editorContent} editable={canEdit && !conflict} label="Page content" outline takeEarly={takeEarly} onChange={changed} comments={{ api: collab, pageId: page.id, userId, isAdmin, canComment: page.role !== "viewer" && !conflict, prepare: prepareComment, onCreated: () => setPanelOpen(true) }} uploadFile={uploadFile}/></Suspense></PageEditorBoundary>
     <PageBacklinks api={collab} pageId={page.id}/>
   </div>{panelOpen && <PageCollaborationPanel api={collab} page={page} members={members} userId={userId} isAdmin={isAdmin} activeThreadId={initialThreadId} canRestore={canEdit && saveState === "saved" && !conflict} onClose={() => setPanelOpen(false)} onRestored={restoreRevision}/>}</div>
     {publicOpen && <PublicPageDialog api={api} pageId={page.id} title={savedTitle || "Untitled"} state={publicPage} canUpdate={canEdit} prepare={async () => { await saver.save(); return !canEdit || !saver.unsaved; }} changed={loadPublic} close={() => setPublicOpen(false)}/>}</>;
