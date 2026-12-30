@@ -27,6 +27,8 @@ All private actions require active membership in the same workspace. Except rest
 | Manage members/invitations/groups | Only if workspace Admin | Yes | Only if workspace Admin | No | No | No | No |
 | Browse paginated audit log | No | Yes | No | No | No | No | No |
 
+**Creating a workspace** depends on no page: every active member (Admin, Editor or Viewer) of any workspace can create another one and becomes the Admin of that new one only. Their role in the workspaces they are already in stays the same, and nobody from those gets access to the new one. Somebody who is only a guest cannot create one. The same request sent twice makes one workspace; a person can create 5 in an hour and 20 in all.
+
 An effective Commenter/Viewer on one restricted page may be an editor at a different destination; page-local roles do not govern creation elsewhere. The audit log is available only to workspace Admins and is paginated; non-admin requests are denied. Resolved audit targets may show a page title or member name/email while retaining the raw target ID; cross-company labels are not revealed. Public readers can read/copy the snapshot HTML; there is no public Markdown export API. A user may manually use its Save as PDF action, which invokes OS/browser printing, not a server-generated PDF download.
 
 ### Guests
