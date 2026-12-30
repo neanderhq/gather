@@ -16,7 +16,7 @@ All private actions require active membership in the same workspace. Except rest
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | View | Conditional | Yes | Yes | Yes | Yes | No | Snapshot only |
 | Edit/rename/upload/tags/restore revision | Conditional | Yes | Yes | No | No | No | No |
-| Comment/reply/resolve/reopen | Conditional | Yes | Yes | Yes | No | No | No |
+| Comment/reply/react/resolve/reopen | Conditional | Yes | Yes | Yes | No | No | No |
 | Share private page/change page grants | Conditional | Yes | Yes | No | No | No | No |
 | Publish public snapshot | Owner + effective editor | Yes | Only if also owner | No | No | No | No |
 | Move/reorder | Conditional | Destination rules | Destination + tree rules | No | No | No | No |
@@ -50,6 +50,8 @@ A copied link proves only that somebody has the link. If the address has no acco
 
 - Admin bypass applies to all **active** pages, including explicit empty page overrides. It does not bypass workspace membership/company isolation or allow normal reads of archived pages. Demotion/deactivation removes the exception.
 - Comment messages may be edited and deleted only by their own author with comment access. Nobody else can, not even an Admin. Whoever may comment can resolve and reopen any conversation, also one of somebody who has left.
+- Whoever may comment may react to a comment or reply with emojis, guests included: one per person and emoji, and only while the conversation is open. Everybody who can read the comments sees who reacted. Reactions go with a deleted comment. Only its author is told, under Notifications, without an email.
+- A reply always belongs to a first comment. A reply to a reply lands on the same level.
 - Any effective viewer can read comments, revisions and page activity, download that page's private attachments and export its Markdown. Page activity is separate from the stored workspace audit log, which only workspace Admins can browse.
 - An accessible page's owner may change the review interval and mark reviewed even without effective editor, unless their workspace role is Viewer. Effective editors can also do this. Reassigning ownership requires effective editor; the new owner must be an active member able to view the page. Ownership grants no otherwise missing access.
 - Comment mention suggestions exclude the signed-in user and are restricted to active same-workspace members who can access the page; the endpoint returns at most eight matches. Mention notifications also recheck page access.

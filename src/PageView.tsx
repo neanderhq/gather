@@ -8,10 +8,13 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { ApiError } from "./api";
 import { ConflictError, type Block, type PageDetail, type PagesApi, type PublicPage } from "./pagesApi";
-import { commentsChanged, insertMentionToken, mentionPopoverPlacement, mentionQueryAt, type ActivityRow, type CollabApi, type MentionMember, type RevisionRow, type Thread } from "./collabApi";
+import { commentsChanged, type ActivityRow, type CollabApi, type RevisionRow, type Thread } from "./collabApi";
+import { CommentThread } from "./CommentThread";
+import { MentionTextarea } from "./MentionTextarea";
+import { useUnsent } from "./unsent";
 import type { Member } from "./api";
 import { canReviewPage, type TreeAction } from "./pageActions";
-import { ConfirmDialog, MoreMenu, Problem, SearchSelect, Status } from "./controls";
+import { Problem, SearchSelect, Status } from "./controls";
 import { InitialsAvatar } from "./house/initials-avatar";
 import { PageLoader, PanelEnter } from "./house/motion";
 import { IconPicker } from "./IconPicker";
@@ -38,81 +41,6 @@ function EditorFallback() {
   return <LoadingRows rows={4} label="Opening the page"/>;
 }
 
-function MentionTextarea({ id, api, pageId, value, onChange, label, placeholder, autoFocus = false, rows }: { id?: string; api: CollabApi; pageId: string; value: string; onChange: (value: string) => void; label?: string; placeholder: string; autoFocus?: boolean; rows: number }) {
-  useEffect(() => { if (autoFocus && input.current) { input.current.focus(); input.current.setSelectionRange(value.length, value.length); } }, []);
-  const input = useRef<HTMLTextAreaElement>(null);
-  const optionsId = useId();
-  const [query, setQuery] = useState<string | null>(null), [members, setMembers] = useState<MentionMember[]>([]), [active, setActive] = useState(0);
-  const [placement, setPlacement] = useState<ReturnType<typeof mentionPopoverPlacement> | null>(null);
-  useEffect(() => {
-    if (!query) { setMembers([]); return; }
-    let current = true;
-    const timer = window.setTimeout(() => {
-      void api.mentionMembers(pageId, query).then(result => { if (current) { setMembers(result.members); setActive(0); } }).catch(() => { if (current) setMembers([]); });
-    }, 100);
-    return () => { current = false; window.clearTimeout(timer); };
-  }, [api, pageId, query]);
-  useLayoutEffect(() => {
-    if (!members.length) { setPlacement(null); return; }
-    let frame = 0;
-    const update = () => {
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(() => {
-        const element = input.current;
-        if (!element) return;
-        const visual = window.visualViewport;
-        const rect = element.getBoundingClientRect();
-        const place = mentionPopoverPlacement(rect, {
-          width: visual?.width ?? window.innerWidth,
-          height: visual?.height ?? window.innerHeight,
-          offsetLeft: visual?.offsetLeft ?? 0,
-          offsetTop: visual?.offsetTop ?? 0,
-          layoutWidth: window.innerWidth,
-          layoutHeight: window.innerHeight,
-        });
-        // Inside a drawer the list is placed from the edge of the drawer, not of the window.
-        const drawer = element.closest('[role="dialog"]')?.getBoundingClientRect();
-        if (drawer) { place.left -= drawer.left; if (place.side === "below") place.top! -= drawer.top; else place.bottom! -= window.innerHeight - drawer.bottom; }
-        setPlacement(place);
-      });
-    };
-    update();
-    window.addEventListener("resize", update);
-    window.addEventListener("scroll", update, true);
-    window.visualViewport?.addEventListener("resize", update);
-    window.visualViewport?.addEventListener("scroll", update);
-    return () => {
-      cancelAnimationFrame(frame);
-      window.removeEventListener("resize", update);
-      window.removeEventListener("scroll", update, true);
-      window.visualViewport?.removeEventListener("resize", update);
-      window.visualViewport?.removeEventListener("scroll", update);
-    };
-  }, [members.length]);
-  function choose(member: MentionMember) {
-    const element = input.current;
-    if (!element) return;
-    const inserted = insertMentionToken(value, element.selectionStart, member.email);
-    onChange(inserted.value); setQuery(null);
-    requestAnimationFrame(() => { element.focus(); element.setSelectionRange(inserted.caret, inserted.caret); });
-  }
-  return <div className="pw-mention-field">
-    <textarea ref={input} id={id} data-slot="textarea" aria-label={label} aria-autocomplete="list" aria-controls={members.length ? optionsId : undefined} aria-activedescendant={members.length ? `${optionsId}-${active}` : undefined} value={value} onChange={event => {
-      onChange(event.target.value);
-      const match = mentionQueryAt(event.target.value, event.target.selectionStart);
-      setQuery(match && match.query ? match.query : null);
-    }} onKeyDown={event => {
-      if (!members.length) return;
-      if (event.key === "ArrowDown" || event.key === "ArrowUp") { event.preventDefault(); setActive(index => (index + (event.key === "ArrowDown" ? 1 : members.length - 1)) % members.length); }
-      else if (event.key === "Enter" && members[active]) { event.preventDefault(); choose(members[active]); }
-      else if (event.key === "Escape") { event.preventDefault(); setMembers([]); setQuery(null); }
-    }} placeholder={placeholder} rows={rows}/>
-    {members.length > 0 && placement && createPortal(<div className="pw-mention-options" id={optionsId} role="listbox" aria-label="Mention a workspace member" style={{ position: "fixed", zIndex: 10000, left: placement.left, width: placement.width, maxHeight: placement.maxHeight, overflowY: "auto", ...(placement.side === "below" ? { top: placement.top } : { bottom: placement.bottom }) }}>
-      {members.map((member, index) => <button type="button" id={`${optionsId}-${index}`} role="option" aria-selected={index === active} key={member.userId} onMouseDown={event => event.preventDefault()} onClick={() => choose(member)}><strong>{member.name}</strong><span>{member.email}</span></button>)}
-    </div>, input.current?.closest<HTMLElement>('[role="dialog"]') ?? document.body)}
-  </div>;
-}
-
 class PageEditorBoundary extends Component<{ children: ReactNode; onRetry: () => void }, { failed: boolean }> {
   state = { failed: false };
   static getDerivedStateFromError() { return { failed: true }; }
@@ -124,7 +52,7 @@ class PageEditorBoundary extends Component<{ children: ReactNode; onRetry: () =>
 
 export function PageView({ api, collab, members, userId, isAdmin, guest = false, pageId, icon, slot, events }: { guest?: boolean; api: PagesApi; collab: CollabApi; members: Member[]; userId: string; isAdmin: boolean; pageId: string; /** As the side panel shows it, so a change by somebody else appears here too. */ icon?: string | null; /** Where the actions of the open page go, in the header of the frame. */ slot: HTMLElement | null; events: PageEvents }) {
   const [loaded, setLoaded] = useState<Loaded>({ state: "loading" }), [attempt, setAttempt] = useState(0);
-  const threadId = new URLSearchParams(window.location.search).get("thread");
+  const asked = new URLSearchParams(window.location.search), threadId = asked.get("thread"), messageId = asked.get("comment");
   // Both at once: the page and what shows it. A failure is shown where the editor stands.
   useEffect(() => { loadEditor().catch(() => {}); }, []);
   useEffect(() => {
@@ -135,7 +63,7 @@ export function PageView({ api, collab, members, userId, isAdmin, guest = false,
       .catch(failure => { if (active) setLoaded(failure instanceof ApiError && failure.status === 404 ? { state: "missing" } : { state: "error", message: message(failure) }); });
     return () => { active = false; };
   }, [api, pageId, attempt]);
-  if (loaded.state === "ready") return <PageDocument key={loaded.page.id} api={api} collab={collab} members={members} userId={userId} isAdmin={isAdmin} guest={guest} initialThreadId={threadId} page={loaded.page} icon={icon === undefined ? loaded.page.icon : icon} slot={slot} events={events}/>;
+  if (loaded.state === "ready") return <PageDocument key={loaded.page.id} api={api} collab={collab} members={members} userId={userId} isAdmin={isAdmin} guest={guest} initialThreadId={threadId} initialMessageId={messageId} page={loaded.page} icon={icon === undefined ? loaded.page.icon : icon} slot={slot} events={events}/>;
   if (loaded.state === "loading") return <div className="pw-page"><PageLoader mark={<RoundMark/>} label="Opening the page"/></div>;
   if (loaded.state === "missing") return <EmptyState icon={<FileQuestion/>} title="Page not found or you don’t have access" action={<Button variant="outline" onClick={() => events.onOpen("")}>Go to Home</Button>}>It may be in the archive, or nobody has shared it with you yet. Ask the person who shared it if you need it.</EmptyState>;
   return <Problem retry={() => setAttempt(value => value + 1)}>{loaded.message}</Problem>;
@@ -143,7 +71,7 @@ export function PageView({ api, collab, members, userId, isAdmin, guest = false,
 
 // One open page. Edits autosave about a second after typing stops, always against the revision they started from.
 // A 409 stops autosaving and the editor becomes read-only until the person chooses a version in the conflict panel.
-function PageDocument({ api, collab, members, userId, isAdmin, guest, initialThreadId, page, icon, slot, events }: { guest: boolean; api: PagesApi; collab: CollabApi; members: Member[]; userId: string; isAdmin: boolean; initialThreadId: string | null; page: PageDetail; icon: string | null; slot: HTMLElement | null; events: PageEvents }) {
+function PageDocument({ api, collab, members, userId, isAdmin, guest, initialThreadId, initialMessageId, page, icon, slot, events }: { guest: boolean; api: PagesApi; collab: CollabApi; members: Member[]; userId: string; isAdmin: boolean; initialThreadId: string | null; initialMessageId: string | null; page: PageDetail; icon: string | null; slot: HTMLElement | null; events: PageEvents }) {
   const canEdit = page.role === "editor";
   const canManageSnapshot = !guest && (isAdmin || page.ownerId === userId);
   const saverKey = `${api.companyId}:${page.id}`;
@@ -348,9 +276,9 @@ function PageDocument({ api, collab, members, userId, isAdmin, guest, initialThr
       </div>
   </section>}
     {early !== null && <textarea ref={earlyField} className="pw-early" aria-label="Page content" value={early} onChange={event => { const text = event.target.value; setEarly(text); saver.editText([...(text ? text.split("\n").map(line => ({ type: "paragraph", content: line ? [{ type: "text", text: line, styles: {} }] : [] })) : []), ...beforeEarly.current]); }}/>}
-    <PageEditorBoundary key={editorKey} onRetry={() => setEditorKey(value => value + 1)}><Suspense fallback={<PageLoader mark={<RoundMark/>} label="Opening the page"/>}><PageEditor content={editorContent} editable={canEdit && !conflict} label="Page content" outline takeEarly={takeEarly} onChange={changed} comments={{ api: collab, pageId: page.id, userId, canComment: page.role !== "viewer" && !conflict, prepare: prepareComment, onCreated: () => { if (matchMedia(wideWindow).matches) setPanel("comments"); }, onOpenCount: setOpenComments }} uploadFile={uploadFile}/></Suspense></PageEditorBoundary>
+    <PageEditorBoundary key={editorKey} onRetry={() => setEditorKey(value => value + 1)}><Suspense fallback={<PageLoader mark={<RoundMark/>} label="Opening the page"/>}><PageEditor content={editorContent} editable={canEdit && !conflict} label="Page content" outline takeEarly={takeEarly} onChange={changed} comments={{ api: collab, pageId: page.id, userId, guest, members, canComment: page.role !== "viewer" && !conflict, prepare: prepareComment, onCreated: () => { if (matchMedia(wideWindow).matches) setPanel("comments"); }, onOpenCount: setOpenComments }} uploadFile={uploadFile}/></Suspense></PageEditorBoundary>
     <PageBacklinks api={collab} pageId={page.id}/>
-  </div><PageCollaborationPanel kind={panel} takeFocus={focusPanel} api={collab} page={page} members={members} userId={userId} guest={guest} activeThreadId={initialThreadId} canRestore={canEdit && saveState === "saved" && !conflict} onClose={closePanel} onRestored={restoreRevision}/></div>
+  </div><PageCollaborationPanel kind={panel} takeFocus={focusPanel} api={collab} page={page} members={members} userId={userId} guest={guest} activeThreadId={initialThreadId} activeMessageId={initialMessageId} canRestore={canEdit && saveState === "saved" && !conflict} onClose={closePanel} onRestored={restoreRevision}/></div>
     {publicOpen && <PublicPageDialog api={api} pageId={page.id} title={savedTitle || "Untitled"} state={publicPage} canUpdate={canEdit} prepare={async () => { await saver.save(); return !canEdit || !saver.unsaved; }} changed={loadPublic} close={() => setPublicOpen(false)}/>}</>;
 }
 
@@ -361,13 +289,6 @@ const panelNames = { comments: "Comments", details: "Review", history: "History"
 type PanelKind = keyof typeof panelNames;
 const wideWindow = "(min-width: 1024px)";
 const onWide = (listener: () => void) => { const query = matchMedia(wideWindow); query.addEventListener("change", listener); return () => query.removeEventListener("change", listener); };
-// Words not sent yet stay until they are sent or cancelled, also when the panel closes or another page opens.
-const unsent = new Map<string, unknown>();
-function useUnsent<T>(key: string, empty: T) {
-  const [value, setValue] = useState<T>(() => (unsent.get(key) as T | undefined) ?? empty);
-  useEffect(() => { if (value) unsent.set(key, value); else unsent.delete(key); }, [key, value]);
-  return [value, setValue] as const;
-}
 /** What belongs to a page beside its text: one thing at a time, always as tall as the window. Where there is no room beside the text it is the drawer of the notifications. */
 function PagePanel({ kind, fixed, takeFocus, onClose, body, children }: { kind: PanelKind; fixed?: ReactNode; takeFocus: { current: boolean }; onClose: () => void; body: { current: HTMLDivElement | null }; children: ReactNode }) {
   const wide = useSyncExternalStore(onWide, () => matchMedia(wideWindow).matches), title = panelNames[kind], frame = useRef<HTMLElement>(null);
@@ -396,14 +317,14 @@ function PagePanel({ kind, fixed, takeFocus, onClose, body, children }: { kind: 
     <div data-panel-head=""><h2 data-panel-title="">{title}</h2><Button variant="ghost" size="icon-sm" className={tapIcon} data-hint="Close" aria-label="Close panel" onClick={onClose}><X aria-hidden="true"/></Button></div>{inside}
   </section></div>;
 }
-function PageCollaborationPanel({ kind: tab, takeFocus, api, page, members, userId, guest, activeThreadId, canRestore, onClose, onRestored }: { kind: PanelKind | null; takeFocus: { current: boolean }; api: CollabApi; page: PageDetail; members: Member[]; userId: string; guest: boolean; activeThreadId: string | null; canRestore: boolean; onClose: () => void; onRestored: (result: { revision: number; content: Block[] }) => void }) {
+function PageCollaborationPanel({ kind: tab, takeFocus, api, page, members, userId, guest, activeThreadId, activeMessageId, canRestore, onClose, onRestored }: { kind: PanelKind | null; takeFocus: { current: boolean }; api: CollabApi; page: PageDetail; members: Member[]; userId: string; guest: boolean; activeThreadId: string | null; activeMessageId: string | null; canRestore: boolean; onClose: () => void; onRestored: (result: { revision: number; content: Block[] }) => void }) {
   const [loaded, setLoaded] = useState(false);
   const [threads, setThreads] = useState<Thread[]>([]), [revisions, setRevisions] = useState<RevisionRow[]>([]), [activity, setActivity] = useState<ActivityRow[]>([]);
   const [review, setReview] = useState<ReviewInfo | null>(page.review ?? null), [preview, setPreview] = useState<{ revision: number; content: Block[] } | null>(null);
   const mine = `${userId}:${page.id}`;
-  const [draft, setDraft] = useUnsent(`${mine}:comment`, ""), [replyId, setReplyId] = useUnsent(`${mine}:thread`, ""), [replyDraft, setReplyDraft] = useUnsent(`${mine}:reply`, "");
+  const [draft, setDraft] = useUnsent(`${mine}:comment`, "");
   const [error, setError] = useState(""), [busy, setBusy] = useState(false);
-  const [editing, setEditing] = useUnsent<{ id: string; text: string } | null>(`${mine}:edit`, null), [removing, setRemoving] = useState<{ thread: string; id: string } | null>(null), [showResolved, setShowResolved] = useState(false);
+  const [showResolved, setShowResolved] = useState(false);
   const root = useRef<HTMLDivElement>(null), open = !!tab;
   const canEdit = page.role === "editor", canComment = page.role !== "viewer";
   const canReview = canReviewPage(page.role, members.find(member => member.userId === userId)?.role, (review?.ownerId ?? page.ownerId) === userId);
@@ -421,17 +342,20 @@ function PageCollaborationPanel({ kind: tab, takeFocus, api, page, members, user
   useEffect(() => {
     if (!activeThreadId || !loaded || tab !== "comments") return;
     if (threads.find(thread => thread.id === activeThreadId)?.resolved) setShowResolved(true);
-    requestAnimationFrame(() => Array.from(root.current?.querySelectorAll<HTMLElement>("[data-thread-id]") ?? []).find(element => element.dataset.threadId === activeThreadId)?.scrollIntoView({ block: "nearest" }));
-  }, [activeThreadId, loaded, tab]);
+    requestAnimationFrame(() => {
+      const talk = Array.from(root.current?.querySelectorAll<HTMLElement>("[data-thread-id]") ?? []).find(element => element.dataset.threadId === activeThreadId);
+      (Array.from(talk?.querySelectorAll<HTMLElement>("[data-message-id]") ?? []).find(element => element.dataset.messageId === activeMessageId) ?? talk)?.scrollIntoView({ block: "nearest" });
+    });
+  }, [activeThreadId, activeMessageId, loaded, tab]);
   async function act(action: () => Promise<unknown>, success?: () => void) {
     setBusy(true); setError("");
     try { await action(); success?.(); await refresh(); window.dispatchEvent(new Event(commentsChanged)); }
     catch (failure) { setError(message(failure)); }
     finally { setBusy(false); }
   }
-  async function submitComment(event: React.FormEvent<HTMLFormElement>, threadId?: string) {
-    event.preventDefault(); const text = (threadId ? replyDraft : draft).trim(); if (!text) return;
-    await act(() => threadId ? api.reply(page.id, threadId, text) : api.comment(page.id, text), () => { if (threadId) { setReplyDraft(""); setReplyId(""); } else setDraft(""); });
+  async function submitComment(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault(); const text = draft.trim(); if (!text) return;
+    await act(() => api.comment(page.id, text), () => setDraft(""));
   }
   async function selectRevision(number: number) {
     setError(""); setPreview(null);
@@ -457,18 +381,7 @@ function PageCollaborationPanel({ kind: tab, takeFocus, api, page, members, user
       {tab === "comments" && loaded && <>
         {!threads.length && <p className="pw-panel-empty">No comments yet.</p>}
         {!!threads.length && !shown.length && <p className="pw-panel-empty">No open comments.</p>}
-        {shown.map(thread => <article className="pw-thread" data-thread-id={thread.id} key={thread.id}>
-          {thread.kind === "inline" && <div className={`pw-anchor-status ${thread.anchorStatus === "detached" ? "pw-anchor-detached" : ""}`}>{thread.anchorStatus === "detached" ? "Detached — text no longer appears on this page" : <>“{thread.anchor?.quote ?? ""}”</>}</div>}
-          {thread.messages.map(item => <div className="pw-comment-message" key={item.id}>
-            <div className="pw-thread-heading"><InitialsAvatar id={item.authorId} name={item.authorName} size="small"/><strong>{item.authorName}</strong><time dateTime={item.createdAt}>{dayTime(item.createdAt)}{item.editedAt && !item.deleted ? " · edited" : ""}</time>
-              {canComment && !item.deleted && item.authorId === userId && editing?.id !== item.id && <MoreMenu name={`the comment by ${item.authorName}`} items={[{ label: "Edit", run: () => setEditing({ id: item.id, text: item.body }) }, { label: "Delete", destructive: true, run: () => setRemoving({ thread: thread.id, id: item.id }) }]}/>}</div>
-            {editing?.id === item.id ? <form className="pw-panel-form" onSubmit={event => { event.preventDefault(); if (editing.text.trim()) void act(() => api.editMessage(page.id, thread.id, item.id, editing.text.trim()), () => setEditing(null)); }}><MentionTextarea api={api} pageId={page.id} value={editing.text} onChange={text => setEditing({ ...editing, text })} label="Edit comment" placeholder="" rows={3} autoFocus/><div className="flex gap-2"><Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => setEditing(null)}>Cancel</Button><Button size="sm" data-send="" aria-busy={busy} disabled={busy || !editing.text.trim()}>Save</Button></div></form>
-              : <p className={item.deleted ? "text-muted-foreground" : undefined}>{item.deleted ? "Comment deleted" : item.body}</p>}
-          </div>)}
-          {canComment && <div className="pw-thread-actions"><Button type="button" variant="ghost" size="sm" onClick={() => { setReplyId(replyId === thread.id ? "" : thread.id); setReplyDraft(""); }}>Reply</Button><Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => void act(() => api.resolve(page.id, thread.id, !thread.resolved))}>{thread.resolved ? "Reopen" : "Resolve"}</Button></div>}
-          {thread.resolved && <Status tone="success">Resolved</Status>}
-          {replyId === thread.id && <form className="pw-panel-form pw-reply-form" onSubmit={event => void submitComment(event, thread.id)}><MentionTextarea api={api} pageId={page.id} value={replyDraft} onChange={setReplyDraft} label="Reply" placeholder={guest ? "" : "Write @ to mention a colleague"} rows={2} autoFocus/><Button size="sm" data-send="" aria-busy={busy} disabled={busy || !replyDraft.trim()}>Reply</Button></form>}
-        </article>)}
+        {shown.map(thread => <CommentThread key={thread.id} thread={thread} talk={{ api, pageId: page.id, userId, guest, members, canComment }} focus={thread.id === activeThreadId ? activeMessageId : null}/>)}
         {resolved > 0 && <Button type="button" variant="ghost" size="sm" className="self-start" aria-expanded={showResolved} onClick={() => setShowResolved(value => !value)}>{showResolved ? "Hide resolved comments" : `Show ${resolved} resolved`}</Button>}
       </>}
       {tab === "history" && loaded && <>
@@ -486,6 +399,5 @@ function PageCollaborationPanel({ kind: tab, takeFocus, api, page, members, user
         <PageTags api={api} pageId={page.id} editable={canEdit}/>
       </section>}
   </PagePanel>
-    {removing && <ConfirmDialog destructive title="Delete this comment?" action="Delete" close={() => setRemoving(null)} run={async () => { await api.deleteMessage(page.id, removing.thread, removing.id); await refresh(); window.dispatchEvent(new Event(commentsChanged)); }}>Its text is gone for everyone. The answers to it stay.</ConfirmDialog>}
   </>;
 }

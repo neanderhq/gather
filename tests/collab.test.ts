@@ -517,6 +517,76 @@ test("collab: comments, history, activity and notifications follow page permissi
       for (const action of ["created", "edited", "commented", "resolved", "reopened", "access_changed", "restored_revision"]) assert.ok(activity.some((row: any) => row.action === action), action);
       notFound(await erin(`${api}/pages/${policy}/activity`));
     });
+
+    await context.test("reactions: who may comment reacts once per emoji, everybody sees them, the author hears about it without an email", async () => {
+      const id = ok(await alice(`${api}/pages`, "POST", { title: "Party plan" })).id as string, talk = `${api}/pages/${id}/comments`;
+      ok(await alice(`${api}/pages/${id}/grants`, "PUT", { inherits: false, grants: [a, b, c].map((person, index) => ({ principalType: "user", principalId: person.userId, role: ["editor", "commenter", "viewer"][index] })) }));
+      const thread = ok(await bob(talk, "POST", { body: "Who brings the cake?" })).id as string;
+      const reply = ok(await alice(`${talk}/${thread}/replies`, "POST", { body: "I do" })).id as string;
+      const messages = async () => ok(await carol(talk)).threads[0].messages, comment = (await messages())[0].id as string;
+      const path = (message = comment) => `${talk}/${thread}/messages/${message}/reactions`, on = (emoji: unknown, value: unknown = true) => ({ emoji, on: value });
+      const notices = async (person: typeof alice) => ok(await person(`${api}/notifications`)).notifications.filter((item: any) => item.kind === "reaction");
+      const unread = async (person: typeof alice) => ok(await person(`${api}/notifications/unread-count`)).unread as number;
+      const mails = sentMail.length, before = await unread(bob);
+
+      // Refused by the server, whatever the screen shows.
+      assert.equal((await carol(path(), "PUT", on("👍"))).status, 403);
+      notFound(await erin(path(), "PUT", on("👍"))); notFound(await dave(path(), "PUT", on("👍"))); notFound(await dave(`/api/companies/${d.companyId}/pages/${id}/comments/${thread}/messages/${comment}/reactions`, "PUT", on("👍")));
+      notFound(await alice(path(randomUUID()), "PUT", on("👍")));
+      for (const bad of [on("ok"), on("👍👍"), on("icon:star:red"), on(""), on(null), on("👍", "yes"), {}]) assert.equal((await alice(path(), "PUT", bad)).status, 400, JSON.stringify(bad));
+      assert.deepEqual((await messages())[0].reactions, []);
+
+      // Both at once, and one of them twice: one per person and emoji.
+      for (const result of await Promise.all([alice(path(), "PUT", on("🎉")), bob(path(), "PUT", on("🎉")), alice(path(), "PUT", on("🎉")), alice(path(), "PUT", on("❤️"))])) ok(result);
+      const reactions = (await messages())[0].reactions;
+      assert.deepEqual(Object.fromEntries(reactions.map((item: any) => [item.emoji, item.people.map((person: any) => person.name).sort()])), { "🎉": ["Alice", "Bob"], "❤️": ["Alice"] });
+
+      // One line for the author, none for one's own, joined, and gone from the count once read.
+      const [notice, ...others] = await notices(bob);
+      assert.deepEqual([others.length, notice.actorName, notice.others, [...notice.emojis].sort(), notice.threadId, notice.messageId, notice.pageTitle, notice.readAt, notice.emailStatus], [0, "Alice", 0, ["❤️", "🎉"].sort(), thread, comment, "Party plan", null, "not_applicable"]);
+      assert.equal(await unread(bob), before + 1); assert.deepEqual(await notices(alice), []);
+      ok(await bob(path(reply), "PUT", on("👀")));
+      assert.deepEqual((await notices(alice)).map((item: any) => [item.actorName, item.messageId]), [["Bob", reply]]);
+      notFound(await alice(`${api}/notifications/${notice.id}/read`, "POST"));
+      ok(await bob(`${api}/notifications/${notice.id}/read`, "POST"));
+      assert.equal(await unread(bob), before); assert.ok((await notices(bob))[0].readAt);
+      ok(await alice(`${api}/pages/${id}/grants`, "PUT", { inherits: false, grants: [a, b, c].map((person, index) => ({ principalType: "user", principalId: person.userId, role: ["editor", "commenter", "commenter"][index] })) }));
+      ok(await carol(path(), "PUT", on("👀"))); ok(await carol(path(), "PUT", on("🎉")));
+      assert.deepEqual((await notices(bob)).map((item: any) => [item.actorName, item.others, item.readAt]), [["Carol", 0, null]], "after reading, only what is new");
+      ok(await bob(`${api}/notifications/read-all`, "POST")); assert.equal(await unread(bob), 0);
+      assert.equal((await notices(bob))[0].others, 1);
+      notFound(await bob(`${api}/notifications/${notice.id}/retry-email`, "POST"));
+
+      // Taken back, twice without harm. A resolved conversation keeps them and takes no new ones.
+      ok(await alice(path(), "PUT", on("❤️", false))); ok(await alice(path(), "PUT", on("❤️", false)));
+      ok(await bob(`${talk}/${thread}/resolve`, "POST"));
+      assert.equal((await alice(path(), "PUT", on("👍"))).status, 409);
+      ok(await carol(path(), "PUT", on("👀", false)));
+      assert.deepEqual((await messages())[0].reactions.map((item: any) => [item.emoji, item.people.length]), [["🎉", 3]]);
+      ok(await bob(`${talk}/${thread}/reopen`, "POST"));
+
+      // Away with the comment and its page, and hidden with the page.
+      ok(await alice(`${api}/pages/${id}/grants`, "PUT", { inherits: false, grants: [{ principalType: "user", principalId: a.userId, role: "editor" }] }));
+      assert.deepEqual(await notices(bob), [], "nothing about a page that is closed now");
+      ok(await alice(`${talk}/${thread}/messages/${reply}`, "DELETE"));
+      assert.deepEqual(ok(await alice(talk)).threads[0].messages[1].reactions, []); assert.deepEqual(await notices(alice), []);
+      notFound(await alice(path(reply), "PUT", on("👍")));
+      assert.equal(sentMail.length, mails, "never an email about a reaction");
+    });
+
+    await context.test("replies: one level below the first comment, new ones marked until they are read", async () => {
+      const id = ok(await alice(`${api}/pages`, "POST", { title: "Reading order" })).id as string, talk = `${api}/pages/${id}/comments`;
+      const thread = ok(await alice(talk, "POST", { body: "First" })).id as string;
+      const reply = ok(await bob(`${talk}/${thread}/replies`, "POST", { body: "Second" })).id as string;
+      notFound(await alice(`${talk}/${reply}/replies`, "POST", { body: "Below a reply" }));
+      ok(await alice(`${talk}/${thread}/replies`, "POST", { body: "Third" }));
+      const seen = async (person: typeof alice) => ok(await person(talk)).threads[0].messages.map((item: any) => [item.body, item.unread]);
+      assert.deepEqual(await seen(alice), [["First", false], ["Second", true], ["Third", false]]);
+      const notice = ok(await alice(`${api}/notifications`)).notifications.find((item: any) => item.threadId === thread);
+      assert.equal(notice.messageId, reply, "the notification leads to its reply");
+      ok(await alice(`${api}/notifications/${notice.id}/read`, "POST"));
+      assert.deepEqual((await seen(alice)).map((item: any) => item[1]), [false, false, false]);
+    });
   } finally {
     await store.close();
   }

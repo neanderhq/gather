@@ -8,7 +8,7 @@ export const tagsChanged = "wiki-tags-changed";
 // Typed client for the Step 3 page routes (comments, history, activity, review, backlinks, search).
 // The server decides who may do what; these helpers only shape requests.
 export type Anchor = { blockId: string; quote: string; prefix: string; suffix: string; from?: number; to?: number; sourceText?: string };
-export type CommentMessage = { id: string; authorId: string; authorName: string; createdAt: string; editedAt: string | null; deleted: boolean; body: string; mentions: { userId: string; name: string }[] };
+export type CommentMessage = { id: string; authorId: string; authorName: string; createdAt: string; editedAt: string | null; deleted: boolean; body: string; mentions: { userId: string; name: string }[]; /** There is a notification about it that was not read yet. */ unread: boolean; reactions: { emoji: string; people: { userId: string; name: string }[] }[] };
 export type MentionMember = { userId: string; name: string; email: string };
 export type MentionSuggestionKeyDisposition = "select" | "submit" | "ignore";
 export function mentionSuggestionKeyDisposition(key: string, hasOpenSuggestions: boolean): MentionSuggestionKeyDisposition {
@@ -60,7 +60,7 @@ export type RevisionRow = { revision: number; authorId: string; authorName: stri
 export type ActivityRow = { id: string; action: string; detail: string | null; count: number; actorId: string; actorName: string; createdAt: string; updatedAt: string };
 export type LinkedPage = { id: string; title: string; icon: string | null; slug: string };
 export type SearchResult = LinkedPage & { ownerId: string; ownerName: string; updatedAt: string; tags: string[]; snippet: string };
-export type Notification = { id: string; kind: "mention" | "comment" | "access" | "review_due"; pageId: string | null; pageTitle: string | null; pageIcon: string | null; threadId: string | null; actorId: string | null; actorName: string | null; createdAt: string; readAt: string | null; emailStatus: ManagedEmailStatus | "not_applicable" | "pending" | "sending" | "sent" | "failed" | "unavailable"; emailError: string | null };
+export type Notification = { id: string; kind: "mention" | "comment" | "access" | "review_due" | "reaction"; pageId: string | null; pageTitle: string | null; pageIcon: string | null; threadId: string | null; /** The comment it is about. */ messageId: string | null; /** Reactions: how many more people, and with what. */ others?: number; emojis?: string[]; actorId: string | null; actorName: string | null; createdAt: string; readAt: string | null; emailStatus: ManagedEmailStatus | "not_applicable" | "pending" | "sending" | "sent" | "failed" | "unavailable"; emailError: string | null };
 export type ReviewDuePage = LinkedPage & { ownerId: string; ownerName: string; reviewIntervalDays: number | null; lastReviewedAt: string | null; state: "stale"; dueAt: string };
 export type SearchFilters = { q?: string; ownerId?: string; tag?: string; updatedAfter?: string; updatedBefore?: string };
 export type AuditEvent = { id: string; actorId: string; actorName: string; action: string; target: string; targetLabel: string | null; timestamp: string };
@@ -77,6 +77,7 @@ export function collabApi(companyId: string) {
     resolve: (id: string, threadId: string, resolved: boolean) => api<{ ok: true }>(`${thread(id, threadId)}/${resolved ? "resolve" : "reopen"}`, "POST", {}),
     editMessage: (id: string, threadId: string, messageId: string, body: string) => api<{ ok: true }>(`${thread(id, threadId)}/messages/${apiPathSegment(messageId)}`, "PATCH", { body }),
     deleteMessage: (id: string, threadId: string, messageId: string) => api<{ ok: true }>(`${thread(id, threadId)}/messages/${apiPathSegment(messageId)}`, "DELETE", {}),
+    react: (id: string, threadId: string, messageId: string, emoji: string, on: boolean) => api<{ ok: true }>(`${thread(id, threadId)}/messages/${apiPathSegment(messageId)}/reactions`, "PUT", { emoji, on }),
     revisions: (id: string) => api<{ revisions: RevisionRow[] }>(`${page(id)}/revisions`),
     revision: (id: string, n: number) => api<{ revision: { revision: number; content: Block[]; authorId: string; createdAt: string } }>(`${page(id)}/revisions/${n}`),
     restoreRevision: (id: string, n: number) => api<{ revision: number; restoredFrom: number; content: Block[] }>(`${page(id)}/revisions/${n}/restore`, "POST", {}),

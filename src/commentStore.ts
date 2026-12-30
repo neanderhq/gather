@@ -15,6 +15,7 @@ export class CommentAuth extends ThreadStoreAuth {
   canDeleteThread() { return false; }
   canResolveThread() { return this.writable; }
   canUnresolveThread() { return this.writable; }
+  // The conversation beside the text is the app's own (CommentThread), with reactions. The editor adds none itself.
   canAddReaction() { return false; }
   canDeleteReaction() { return false; }
 }

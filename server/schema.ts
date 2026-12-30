@@ -162,7 +162,15 @@ export const commentMessages = pgTable("comment_messages", {
 }, table => [check("comment_messages_body", sql`length(${table.body}) <= 5000`),
   foreignKey({ columns: [table.companyId, table.threadId], foreignColumns: [commentThreads.companyId, commentThreads.id] }).onDelete("cascade"),
   foreignKey({ columns: [table.companyId, table.authorId], foreignColumns: [memberships.companyId, memberships.userId] }),
+  uniqueIndex("comment_messages_company_idx").on(table.companyId, table.id),
   index("comment_messages_thread_idx").on(table.companyId, table.threadId, table.createdAt)]);
+// Emoji on a comment, one per person and emoji. `seenAt`: when the author of the comment read about it under Notifications.
+export const commentReactions = pgTable("comment_reactions", {
+  companyId: text("company_id").notNull(), messageId: uuid("message_id").notNull(), userId: text("user_id").notNull(), emoji: text("emoji").notNull(),
+  createdAt: time("created_at").notNull().defaultNow(), seenAt: time("seen_at"),
+}, table => [primaryKey({ columns: [table.messageId, table.userId, table.emoji] }), check("comment_reactions_emoji", sql`length(${table.emoji}) between 1 and 64`),
+  foreignKey({ columns: [table.companyId, table.messageId], foreignColumns: [commentMessages.companyId, commentMessages.id] }).onDelete("cascade"),
+  foreignKey({ columns: [table.companyId, table.userId], foreignColumns: [memberships.companyId, memberships.userId] })]);
 export const activityActions = ["created", "renamed", "edited", "moved", "archived", "restored", "restored_revision", "commented", "resolved", "reopened", "access_changed", "reviewed", "verified"] as const;
 export const pageActivity = pgTable("page_activity", {
   id: uuid("id").primaryKey(), companyId: text("company_id").notNull().references(() => companies.companyId), pageId: uuid("page_id").notNull(),

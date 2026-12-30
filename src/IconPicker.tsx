@@ -41,7 +41,7 @@ type Group = { key: string; label: string; sign: LucideIcon; items: Choice[] };
 const Cell = memo(({ id, item, chosen, pick }: { id: string; item: Choice; chosen: boolean; pick: (value: string) => void }) =>
   <button type="button" role="option" tabIndex={-1} id={id} data-icon-choice={item.value} data-hint={item.label} aria-label={item.label} aria-selected={chosen} onClick={() => pick(item.value)}><PageIcon icon={item.value}/></button>);
 
-function Choices({ icon, userId, onChoose }: { icon: string | null; userId: string; onChoose: (icon: string | null) => void }) {
+function Choices({ icon, userId, onlyEmojis = false, onChoose }: { icon: string | null; userId: string; onlyEmojis?: boolean; onChoose: (icon: string | null) => void }) {
   const own = readIcon(icon), id = useId();
   const [tab, setTab] = useState(own && "name" in own ? "icons" : "emoji"), [query, setQuery] = useState(""), [color, setColor] = useState<IconColor>(own && "name" in own ? own.color : "gray");
   const [memory, setMemory] = useState(() => remember(userId)), [data, setData] = useState<Data | null>(null), [failed, setFailed] = useState(0), [attempt, setAttempt] = useState(0);
@@ -91,12 +91,12 @@ function Choices({ icon, userId, onChoose }: { icon: string | null; userId: stri
   const jump = (key: string) => { const box = list.current, part = box?.querySelector<HTMLElement>(`[data-icon-group="${key}"]`); if (box && part) box.scrollTop += part.getBoundingClientRect().top - box.getBoundingClientRect().top; };
 
   return <div data-icon-picker="" onKeyDown={onKeyDown}>
-    <div data-icon-head=""><Tabs value={tab} onValueChange={value => { setTab(value); setQuery(""); field.current?.focus(); }}><SegmentTabs label="Kind of icon" items={[["emoji", "Emoji"], ["icons", "Icons"]]}/></Tabs>
-      {icon && <Button type="button" variant="ghost" size="sm" onClick={() => onChoose(null)}>Remove</Button>}</div>
-    <div data-icon-tools=""><Input ref={field} type="search" role="combobox" aria-expanded="true" aria-controls={id} aria-activedescendant={active ?? undefined} aria-label={tab === "icons" ? "Search icons" : "Search emojis"} placeholder={tab === "icons" ? "Search icons" : "Search emojis"} autoFocus autoComplete="off" value={query} onChange={event => setQuery(event.target.value)}/>
+    {!onlyEmojis && <div data-icon-head=""><Tabs value={tab} onValueChange={value => { setTab(value); setQuery(""); field.current?.focus(); }}><SegmentTabs label="Kind of icon" items={[["emoji", "Emoji"], ["icons", "Icons"]]}/></Tabs>
+      {icon && <Button type="button" variant="ghost" size="sm" onClick={() => onChoose(null)}>Remove</Button>}</div>}
+    <div data-icon-tools="" data-alone={onlyEmojis || undefined}><Input ref={field} type="search" role="combobox" aria-expanded="true" aria-controls={id} aria-activedescendant={active ?? undefined} aria-label={tab === "icons" ? "Search icons" : "Search emojis"} placeholder={tab === "icons" ? "Search icons" : "Search emojis"} autoFocus autoComplete="off" value={query} onChange={event => setQuery(event.target.value)}/>
       {tab === "emoji" && <DropdownMenu modal={false}><DropdownMenuTrigger asChild><Button type="button" variant="ghost" size="icon" className={tapIcon} aria-label="Skin tone"><span aria-hidden="true">{hand(memory.tone)}</span></Button></DropdownMenuTrigger>
         <DropdownMenuContent align="end"><DropdownMenuRadioGroup value={memory.tone} onValueChange={tone => keep({ ...memory, tone: tone as Tone })}>{tones.map(([tone, label]) => <DropdownMenuRadioItem key={tone} value={tone}><span aria-hidden="true">{hand(tone)}</span>{label}</DropdownMenuRadioItem>)}</DropdownMenuRadioGroup></DropdownMenuContent></DropdownMenu>}
-      <Button type="button" variant="ghost" size="icon" className={tapIcon} aria-label="Random" onClick={random}><Shuffle aria-hidden="true"/></Button></div>
+      {!onlyEmojis && <Button type="button" variant="ghost" size="icon" className={tapIcon} aria-label="Random" onClick={random}><Shuffle aria-hidden="true"/></Button>}</div>
     {tab === "icons" && <div data-icon-colors="" role="radiogroup" aria-label="Color">{iconColors.map(name => <button key={name} type="button" role="radio" aria-checked={name === color} aria-label={name} data-icon-color={name} onClick={() => setColor(name)}/>)}</div>}
     <div ref={list} data-icon-list="" id={id} role="listbox" aria-label={tab === "icons" ? "Icons" : "Emojis"} tabIndex={-1}>
       {groups.map(group => <div key={group.key} role="group" aria-label={group.label} data-icon-group={group.key}><p aria-hidden="true">{group.label}</p><div data-icon-grid="">
@@ -118,4 +118,19 @@ export function IconPicker({ icon, userId, onChoose, children }: { icon: string 
   return <><Popover open={open} onOpenChange={change}><PopoverTrigger asChild>{children}</PopoverTrigger>
       {!phone && <PopoverContent align="start" collisionPadding={12} aria-label="Page icon" data-icon-window="">{choices}</PopoverContent>}</Popover>
     {phone && <Dialog open={open} onOpenChange={change}><DialogContent data-motion="dialog" data-icon-window="" showCloseButton={false} aria-describedby={undefined}><DialogTitle className="sr-only">Page icon</DialogTitle>{choices}</DialogContent></Dialog>}</>;
+}
+
+const common: [string, string][] = [["👍", "Thumbs up"], ["❤️", "Heart"], ["😄", "Smile"], ["🎉", "Celebrate"], ["👀", "Looking"], ["✅", "Done"]];
+/** A few emojis people react with, and all others behind "More". */
+export function ReactionPicker({ userId, mine, onChoose, children }: { userId: string; /** What this person has chosen already. Choosing it again takes it back. */ mine: string[]; onChoose: (emoji: string, on: boolean) => void; children: ReactNode }) {
+  const [shown, setShown] = useState<"few" | "all" | null>(null), more = useRef(false), phone = shown === "all" && matchMedia("(max-width: 767px)").matches;
+  const close = (next: boolean) => setShown(next ? "few" : null);
+  const pick = (emoji: string | null) => { setShown(null); if (emoji) onChoose(emoji, !mine.includes(emoji)); };
+  const choices = <Choices icon={null} onlyEmojis userId={userId} onChoose={pick}/>;
+  return <><Popover open={shown !== null && !phone} onOpenChange={close}><PopoverTrigger asChild>{children}</PopoverTrigger>
+      {shown === "few" && <PopoverContent align="start" collisionPadding={12} aria-label="Add reaction" data-reactions="" onCloseAutoFocus={event => { if (more.current) event.preventDefault(); more.current = false; }}>
+        {common.map(([emoji, label]) => <button type="button" key={emoji} aria-label={label} aria-pressed={mine.includes(emoji)} onClick={() => pick(emoji)}>{emoji}</button>)}
+        <Button type="button" variant="ghost" size="sm" onClick={() => { more.current = true; setShown("all"); }}>More</Button></PopoverContent>}
+      {shown === "all" && !phone && <PopoverContent align="start" collisionPadding={12} aria-label="Add reaction" data-icon-window="">{choices}</PopoverContent>}</Popover>
+    {phone && <Dialog open onOpenChange={close}><DialogContent data-motion="dialog" data-icon-window="" showCloseButton={false} aria-describedby={undefined}><DialogTitle className="sr-only">Add reaction</DialogTitle>{choices}</DialogContent></Dialog>}</>;
 }
