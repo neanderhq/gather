@@ -9,10 +9,11 @@ import { AppShell } from "./house/app-shell";
 import { PeoplePictures } from "./house/initials-avatar";
 import { PageEnter } from "./house/motion";
 import { NavContext, pagePath, type Nav } from "./nav";
+import { NotificationsDrawer } from "./NotificationsDrawer";
 import { createNotificationFeed } from "./notificationFeed";
 import { canManageWorkspacePages } from "./pageActions";
 import { ImportDialog, MoveDialog } from "./PageDialogs";
-import { ArchiveView, HomeView, InboxView, ReviewDueView, SearchView } from "./PageLists";
+import { ArchiveView, HomeView, ReviewDueView, SearchView } from "./PageLists";
 import { childrenMap, Favorites, PageTree, top, type TreeAction } from "./PageTree";
 import { PageView } from "./PageView";
 import { openSaver, waitingSaver } from "./pageSaver";
@@ -49,7 +50,7 @@ function descendants(children: Map<string, TreePage[]>, id: string) {
   while (queue.length) for (const kid of children.get(queue.shift()!) ?? []) if (!ids.has(kid.id)) { ids.add(kid.id); queue.push(kid.id); }
   return ids;
 }
-const views = { "/": ["home", "Home"], "/search": ["search", "Search"], "/inbox": ["inbox", "Notifications"], "/review-due": ["review-due", "Review due"], "/trash": ["archive", "Archive"] } as const;
+const views = { "/": ["home", "Home"], "/search": ["search", "Search"], "/review-due": ["review-due", "Review due"], "/trash": ["archive", "Archive"] } as const;
 
 /** One workspace, with everything a signed-in person sees in it. The frame stays in place while the page inside it changes. */
 export function PagesWorkspace({ identity, company, several, missing, menu, address, navigate, refresh, logout }: { identity: Identity; company: Identity["companies"][number]; several: boolean; /** The address names a workspace this person is not in. */ missing: boolean; menu?: NonNullable<ComponentProps<typeof AppShell>["workspace"]>["menu"]; address: string; navigate: (path: string, options?: { replace?: boolean }) => void; refresh: () => Promise<boolean>; logout: () => Promise<void> }) {
@@ -101,6 +102,18 @@ export function PagesWorkspace({ identity, company, several, missing, menu, addr
   }, [quietly]);
   // Team spaces became pages. An address that listed them leads home.
   useEffect(() => { if (/^\/settings(\/spaces\/?$|\/?\?(.*&)?section=spaces\b)/.test(address)) go("/", { replace: true }); else if (pathname === "/settings/spaces") go("/", { replace: true }); }, [address]);
+  // Notifications lie over the page as a step of their own in the browser's history, so Back closes them. Their old address, also in emails, opens them over Home.
+  const [notices, setNotices] = useState(() => !!(window.history.state as { notices?: boolean } | null)?.notices);
+  const showNotices = () => { if (!window.history.state?.notices) window.history.pushState({ ...window.history.state, notices: true }, "", window.location.href); setNotices(true); };
+  const leaveNotices = (path?: string) => {
+    const to = path && href(path);
+    if (to && to !== window.location.pathname + window.location.search) { setNotices(false); navigate(to, { replace: true }); window.scrollTo(0, 0); }
+    else if (window.history.state?.notices) window.history.back();
+    else setNotices(false);
+  };
+  useEffect(() => { const look = () => setNotices(!!window.history.state?.notices); window.addEventListener("popstate", look); return () => window.removeEventListener("popstate", look); }, []);
+  const oldNotices = pathname === "/inbox" || (pathname === "/" && /[?&]view=inbox(&|$)/.test(address));
+  useEffect(() => { if (oldNotices) window.setTimeout(() => { go("/", { replace: true }); showNotices(); }); }, [oldNotices]);
   const mark = page ? current?.icon : null;
   useEffect(() => { document.querySelector('link[rel="icon"]')?.setAttribute("href", iconPicture(mark) ?? "/favicon.svg"); return () => document.querySelector('link[rel="icon"]')?.setAttribute("href", "/favicon.svg"); }, [mark]);
   const linkSigns = useMemo(() => linkStyle(lists?.pages ?? []), [lists]);
@@ -224,7 +237,7 @@ export function PagesWorkspace({ identity, company, several, missing, menu, addr
         signOut: () => { setSigningOut(true); void logout().catch(failure => toast(errorMessage(failure), { problem: true })).finally(() => setSigningOut(false)); } }}
       current={page || missing ? "" : href(settings ? "/settings" : view === "archive" ? "/trash" : view === "home" ? "/" : `/${view}`)}
       crumbs={trail} headerEnd={<div ref={setSlot} data-page-actions=""/>}
-      onNavigate={(event, target) => { event.preventDefault(); navigate(target); }}>
+      onNavigate={(event, target) => { event.preventDefault(); if (target === href("/inbox")) window.setTimeout(showNotices); else navigate(target); }}>
       {loadError ? <Problem retry={() => setAttempt(value => value + 1)}>{loadError}</Problem>
         : settings ? <Settings key={companyId} address={address} identity={identity} companyId={companyId} workspace={workspace} refresh={refresh} reload={async () => { await Promise.all([loadWorkspace(), reload()]); }}/>
         : <PageEnter page={pathname}>
@@ -233,7 +246,6 @@ export function PagesWorkspace({ identity, company, several, missing, menu, addr
             : <div className="flex flex-col gap-6">
               {view === "archive" ? <ArchiveView key={companyId} api={client} version={archiveVersion} onRestore={(item: ArchivedPage) => restore(item)}/>
                 : view === "search" ? <SearchView key={companyId} api={collaboration} members={workspace?.members ?? []} pages={lists?.pages ?? []} address={address}/>
-                : view === "inbox" ? <InboxView key={companyId} api={collaboration} feed={feed}/>
                 : view === "review-due" ? <ReviewDueView key={companyId} api={collaboration} pages={lists?.pages ?? []} userId={identity.user.id} role={company.role}/>
                 : <HomeView key={companyId} api={client} recent={lists?.recent ?? []} pages={lists?.pages ?? []} children={children} loading={!lists} onAction={act} actions={<CreateMenu label="New page" items={create}/>}
                   empty={<EmptyState icon={<FileText/>} title={canWrite ? "Write your first page" : "No pages to read yet"} action={canWrite && <div className="flex flex-wrap justify-center gap-2"><CreateMenu label="New page" items={create}/>{admin && alone && <Button variant="outline" onClick={() => go("/settings/members?invite=1")}>Invite people</Button>}</div>}>{admin && alone ? "Start with a handbook for everyone, then invite the people who should read it and write with you." : canWrite ? "Start with a handbook for everyone, or a main page for one team." : "Pages appear here as soon as somebody shares them with you."}</EmptyState>}/>}
@@ -241,6 +253,7 @@ export function PagesWorkspace({ identity, company, several, missing, menu, addr
         </PageEnter>}
     </AppShell>
     {page && linkSigns && <style>{linkSigns}</style>}
+    <NotificationsDrawer api={collaboration} feed={feed} open={notices} leave={leaveNotices}/>
     {finding && <SearchDialog api={collaboration} pagesApi={client} pages={lists?.pages ?? []} recent={lists?.recent ?? []} close={() => setFinding(false)}/>}
     {sharing && <PermissionsPanel key={`${companyId}:${sharing.id}`} api={client} target={sharing} above={aboveOf(byId.get(sharing.id), byId)} members={workspace?.members ?? []} groups={workspace?.groups ?? []} onClose={() => setSharing(null)} onSaved={async () => { if (page) setVersion(value => value + 1); await Promise.all([reload(), loadWorkspace()]); }}/>}
     {dialog?.kind === "template" && <TemplateChooser api={client} pages={lists?.pages ?? []} anywhere={canWrite} onClose={() => setDialog(null)} onCreated={id => { setDialog(null); quietly(); open(id); }}/>}

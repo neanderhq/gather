@@ -1,12 +1,11 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
-import { Archive, Bell, ClipboardCheck, Search } from "lucide-react";
+import { Archive, ClipboardCheck, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import type { Workspace } from "./api";
-import { tagsChanged, type CollabApi, type Notification, type ReviewDuePage, type SearchResult } from "./collabApi";
+import { tagsChanged, type CollabApi, type ReviewDuePage, type SearchResult } from "./collabApi";
 import type { ArchivedPage, PageCard, PageLink, PagesApi, TreePage } from "./pagesApi";
-import type { NotificationFeed } from "./notificationFeed";
 import { pathOf } from "./PageDialogs";
 import { PageIcon } from "./page-icon";
 import { canReviewPage, type TreeAction } from "./pageActions";
@@ -148,40 +147,6 @@ export function SearchView({ api, members, pages, address }: { api: CollabApi; m
       {found && !found.results.length && !busy && <EmptyState filtered={filtered} icon={<Search/>} title={filtered ? "No pages found" : "No pages yet"} action={filtered && <Button variant="outline" onClick={clear}>Clear filters</Button>}>{filtered ? "Try fewer or other words, or clear the filters." : "Pages you can open will be listed here."}</EmptyState>}
     </TableFrame>
     {found && found.results.length < found.total && <div className="flex flex-wrap items-center gap-3"><Button variant="outline" disabled={busy} onClick={() => void load(found.results.length)}>{busy ? "Loading…" : "Show more"}</Button><span className="text-sm text-muted-foreground" role="status">{found.results.length} of {found.total} shown</span></div>}
-  </>;
-}
-
-const said: Record<Notification["kind"], (page: ReactNode) => ReactNode> = {
-  mention: page => <>mentioned you on {page}</>, comment: page => <>commented on {page}</>,
-  access: page => <>changed who can open {page}</>, review_due: page => <>{page} is due for review</>,
-};
-export function InboxView({ api, feed }: { api: CollabApi; feed: NotificationFeed }) {
-  const nav = useNav(), { notifications, unread, busy, error } = useSyncExternalStore(feed.subscribe, feed.getSnapshot), [show, setShow] = useState("all"), [offset, setOffset] = useState(0);
-  useEffect(() => { void feed.refresh(); }, [feed]);
-  const target = (item: Notification) => `${pagePath(item.pageId!)}${item.threadId ? `?thread=${encodeURIComponent(item.threadId)}` : ""}`;
-  const read = (item: Notification) => { if (!item.readAt) void feed.mutate(() => api.markNotificationRead(item.id)); };
-  const again = (item: Notification) => void feed.mutate(async () => { const result = await api.retryNotificationEmail(item.id); toast(result.ok ? "Email sent." : result.emailError ?? "The email could not be sent.", { problem: !result.ok }); });
-  const rows = (notifications ?? []).filter(item => show === "all" || !item.readAt);
-  return <>
-    <PageHeading title="Notifications">{!!unread && <Button variant="outline" disabled={busy} onClick={() => void feed.mutate(() => api.markAllNotificationsRead())}>Mark all as read</Button>}</PageHeading>
-    <div data-list-tools=""><Select value={show} onValueChange={value => { setShow(value); setOffset(0); }}><SelectTrigger aria-label="Show" className="md:w-40"><SelectValue/></SelectTrigger><SelectContent><SelectItem value="all">All</SelectItem><SelectItem value="unread">Unread</SelectItem></SelectContent></Select></div>
-    {error && <Problem retry={() => void feed.refresh()}>{error}</Problem>}
-    <TableFrame label="Notifications"><Table>
-      <TableHeader><TableRow><TableHead data-list-count="" className={countHead}>{notifications ? count(rows.length, "notification") : "Notifications"}</TableHead><TableHead>When</TableHead><TableHead className="text-right"><span className="sr-only">Actions</span></TableHead></TableRow></TableHeader>
-      <TableBody>{rows.slice(offset, offset + 25).map(item => <TableRow key={item.id} data-unread={!item.readAt || undefined}>
-        <TableCell className="min-w-64 whitespace-normal"><span className="flex items-center gap-3"><InitialsAvatar id={item.actorId} name={item.actorName}/><span>
-          {item.pageId ? <Link to={target(item)} onClick={() => read(item)} className={tapSmall}>{item.actorName && item.kind !== "review_due" && <strong>{item.actorName} </strong>}{said[item.kind](<strong>{item.pageIcon && <><PageIcon icon={item.pageIcon}/> </>}{pageTitle(item.pageTitle)}</strong>)}</Link> : <>{item.actorName} {said[item.kind](<strong>a page</strong>)}</>}
-          {!item.readAt && <span data-unread-dot=""><span className="sr-only">Unread</span></span>}
-          {["failed", "unavailable", "rejected", "expired"].includes(item.emailStatus) && <small className="block text-sm text-muted-foreground">The email about this was not sent.</small>}
-        </span></span></TableCell>
-        <TableCell className="whitespace-nowrap">{dayTime(item.createdAt)}</TableCell>
-        <TableCell data-compact-actions="" className="text-right"><MoreMenu name={pageTitle(item.pageTitle)} items={[!!item.pageId && { label: "Open page", run: () => { read(item); nav.go(target(item)); } }, !item.readAt && { label: "Mark as read", run: () => read(item), disabled: busy }, (item.emailStatus === "failed" || item.emailStatus === "unavailable") && { label: "Send the email again", run: () => again(item), disabled: busy }]}/></TableCell>
-      </TableRow>)}</TableBody>
-    </Table>
-      {!notifications && !error && <LoadingRows label="Loading notifications"/>}
-      {notifications && !rows.length && <EmptyState filtered={show !== "all"} icon={<Bell/>} title={show === "all" ? "Nothing new" : "Nothing unread"} action={show !== "all" && <Button variant="outline" onClick={() => setShow("all")}>Show all</Button>}>Mentions, comments, access changes and page reviews appear here.</EmptyState>}
-    </TableFrame>
-    <Pager offset={offset} size={25} total={rows.length} noun="notifications" onChange={setOffset}/>
   </>;
 }
 

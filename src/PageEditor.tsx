@@ -1,8 +1,8 @@
 import { BlockNoteSchema, defaultBlockSpecs, type BlockNoteEditor, type PartialBlock } from "@blocknote/core";
 import { CommentsExtension } from "@blocknote/core/comments";
 import { FloatingComposerController, FloatingThreadController, useCreateBlockNote } from "@blocknote/react";
-import { BlockNoteView } from "@blocknote/shadcn";
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { BlockNoteView, ShadCNDefaultComponents } from "@blocknote/shadcn";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps } from "react";
 import "@blocknote/shadcn/style.css";
 import type { Block } from "./pagesApi";
 import { commentsChanged, isInsideMentionPickerOrComposer, mentionQueryAt, mentionSuggestionKeyDisposition, type CollabApi, type MentionMember } from "./collabApi";
@@ -240,13 +240,17 @@ export default function PageEditor({ content, editable, label, onChange, comment
     }}/>}
     {error && <Problem retry={ready ? undefined : () => setAttempt(value => value + 1)}>{error}</Problem>}
     <div role="status" className={pasteHint ? "pw-table-paste-hint" : undefined}>{pasteHint}</div>
-    <BlockNoteView editor={editor} editable={editable && ready} theme={dark ? "dark" : "light"} formattingToolbar={false} linkToolbar={false} sideMenu={false} comments={false} onChange={() => { if (ready && !hydrating.current) { const document = documentWithAnchors(editor); if (outline) setHeadings(pageHeadings(document)); current.current.onChange?.(document); } }}>
+    <BlockNoteView editor={editor} shadCNComponents={editorParts} editable={editable && ready} theme={dark ? "dark" : "light"} formattingToolbar={false} linkToolbar={false} sideMenu={false} comments={false} onChange={() => { if (ready && !hydrating.current) { const document = documentWithAnchors(editor); if (outline) setHeadings(pageHeadings(document)); current.current.onChange?.(document); } }}>
       {editable && ready && <EditorSideMenu/>}
       <PageEditorToolbars editable={editable && ready} canComment={!!comments?.canComment}/>
       {comments?.canComment && <><FloatingComposerController floatingUIOptions={commentFloatingOptions}/><FloatingThreadController floatingUIOptions={commentFloatingOptions}/></>}
     </BlockNoteView>
   </div>;
 }
+
+// The menu for the text style starts at the left edge of its button, like every other menu here. The editor's own is centered below it.
+const TextStyleMenu = (props: ComponentProps<typeof ShadCNDefaultComponents.Select.SelectContent>) => <ShadCNDefaultComponents.Select.SelectContent {...props} align="start"/>;
+const editorParts = { Select: { ...ShadCNDefaultComponents.Select, SelectContent: TextStyleMenu } };
 
 function attachInlineMentionAutocomplete(root: HTMLElement, api: CollabApi, pageId: string) {
   const popup = document.createElement("div");
