@@ -54,7 +54,7 @@ page content, revisions and permissions intact.
 Gather keeps its recorded design pack: the Notion-inspired document workspace
 framework `notion@0.1.0` (`reference-pilot`) on the `shadcn@1.0.0` foundation.
 Its main job is writing and organizing team documents in nested pages, which
-is what the pack covers. Settings, members, groups, spaces and the audit log
+is what the pack covers. Settings, members, groups and the audit log
 are not covered by the pack and are built from the foundation's shadcn
 components inside the pack's shell.
 

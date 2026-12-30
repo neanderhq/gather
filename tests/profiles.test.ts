@@ -88,30 +88,33 @@ test("admins change the workspace name and logo; invitations carry them", async 
   assert.equal((await client("mail").raw(logo)).status, 404);
 });
 
-test("groups and spaces are renamed and put away without opening anything to others", async context => {
+test("groups are renamed and removed, and main pages put away, without opening anything to others", async context => {
   const { admin, editor, base } = await setup(context);
-  const group = (await admin.request(`${base}/groups`, "POST", { name: "Design" })).data.id, space = (await admin.request(`${base}/spaces`, "POST", { name: "Secret" })).data.id;
-  await admin.request(`${base}/spaces/${space}/grants`, "PUT", { grants: [{ principalType: "group", principalId: group, role: "editor" }] });
-  const page = (await admin.request(`${base}/pages`, "POST", { title: "Hidden", spaceId: space })).data.id;
-  assert.equal((await editor.request(`${base}/pages/${page}`)).status, 404);
+  const group = (await admin.request(`${base}/groups`, "POST", { name: "Design" })).data.id, main = (await admin.request(`${base}/pages`, "POST", { title: "Secret" })).data.id;
+  await admin.request(`${base}/pages/${main}/grants`, "PUT", { inherits: false, grants: [{ principalType: "group", principalId: group, role: "editor" }], confirmSelfLockout: true });
+  const page = (await admin.request(`${base}/pages`, "POST", { title: "Hidden", parentId: main })).data.id;
+  const closed = async (why: string) => { for (const id of [main, page]) assert.equal((await editor.request(`${base}/pages/${id}`)).status, 404, why); assert.doesNotMatch(JSON.stringify((await editor.request(`${base}/pages`)).data), /Secret|Hidden|Private/); };
+  await closed("not in the group");
   assert.equal((await editor.request(`${base}/groups/${group}`, "PATCH", { name: "Mine" })).status, 403);
   assert.equal((await admin.request(`${base}/groups/${group}`, "PATCH", { name: "Product design" })).status, 200);
-  assert.equal((await admin.request(`${base}/spaces/${space}`, "PATCH", { name: "Private" })).status, 200);
+  assert.equal((await admin.request(`${base}/pages/${main}`, "PATCH", { title: "Private" })).status, 200);
   assert.equal((await admin.request(`${base}/groups/${group}`, "DELETE")).status, 200);
-  assert.equal((await editor.request(`${base}/pages/${page}`)).status, 404, "removing the last group does not open the space");
+  await closed("removing the last group does not open the page");
   const events = (await admin.request(`${base}/audit-log`)).data.events;
   assert.ok(events.some((event: any) => event.action === "group.removed" && JSON.stringify(event).includes("Product design")));
 
-  assert.equal((await admin.request(`${base}/spaces/${space}/archive`, "POST")).status, 409, "pages first");
+  // The page goes to the archive first, then the main page. Restored alone it comes back at the top, with the people it had.
   await admin.request(`${base}/pages/${page}/archive`, "POST");
-  assert.equal((await admin.request(`${base}/spaces/${space}/archive`, "POST")).status, 200);
-  assert.equal((await admin.request(`${base}/pages`, "POST", { title: "No", spaceId: space })).status, 404);
+  assert.equal((await admin.request(`${base}/pages/${main}/archive`, "POST")).status, 200);
+  assert.equal((await admin.request(`${base}/pages`, "POST", { title: "No", parentId: main })).status, 404);
   assert.equal((await admin.request(`${base}/pages/${page}/restore`, "POST")).status, 200);
-  assert.equal((await admin.request(base)).data.spaces.find((item: any) => item.id === space).archivedAt, null, "the space comes back with its page");
+  assert.equal((await admin.request(`${base}/pages/${page}`)).data.page.parentId, null);
   assert.equal((await editor.request(`${base}/pages/${page}`)).status, 404);
+  assert.equal((await admin.request(`${base}/pages/${main}/restore`, "POST")).status, 200);
+  await closed("nor does the archive");
 });
 
-test("admins rename, join and remove tags everywhere, and spaces say when they are limited", async context => {
+test("admins rename, join and remove tags everywhere", async context => {
   const { admin, editor, base } = await setup(context);
   const add = async (title: string, tags: string[]) => { const id = (await admin.request(`${base}/pages`, "POST", { title })).data.id; assert.equal((await admin.request(`${base}/pages/${id}/tags`, "PUT", { tags })).status, 200); return id; };
   const both = await add("Both", ["how to", "guide"]), one = await add("One", ["how to"]);
@@ -126,12 +129,6 @@ test("admins rename, join and remove tags everywhere, and spaces say when they a
   assert.equal((await admin.request(`${base}/tags/guide`, "DELETE")).status, 200);
   assert.deepEqual(await tags(both), []);
   assert.match(JSON.stringify((await admin.request(`${base}/pages/${both}`)).data), /"Both"/, "the page itself stays");
-
-  const space = (await admin.request(`${base}/spaces`, "POST", { name: "Team" })).data.id;
-  const limited = async () => (await admin.request(base)).data.spaces.find((item: any) => item.id === space).restricted;
-  assert.equal(await limited(), false);
-  await admin.request(`${base}/spaces/${space}/grants`, "PUT", { grants: [{ principalType: "user", principalId: editor.userId, role: "viewer" }] });
-  assert.equal(await limited(), true);
 });
 
 test("only a page nobody touched can be taken back", async context => {
@@ -144,6 +141,7 @@ test("only a page nobody touched can be taken back", async context => {
   assert.equal(await drop(empty), true);
   assert.equal((await editor.request(`${base}/pages/${empty}`)).status, 404);
   await stays(await add({ title: "Named" }));
+  await stays(await add({ icon: "🌱" }));
   await stays(await add({ templateId: "handbook" }));
   const parent = await add(); await add({ parentId: parent }); await stays(parent);
   const said = await add(); await editor.request(`${base}/pages/${said}/comments`, "POST", { body: "A remark" }); await stays(said);
@@ -184,5 +182,5 @@ test("search finds every word in any order and takes several choices", async con
   const tag = async (title: string, tags: string[]) => admin.request(`${base}/pages/${(await admin.request(`${base}/search?q=${encodeURIComponent(title)}`)).data.results[0].id}/tags`, "PUT", { tags });
   await tag("Policy archive", ["old"]); await tag("100% travel", ["trip"]);
   assert.deepEqual(await find("tag=old,trip"), ["100% travel", "Policy archive"]);
-  assert.equal((await find("spaceId=company,other")).length, 3);
+  assert.equal((await find("spaceId=former-space")).length, 3);
 });

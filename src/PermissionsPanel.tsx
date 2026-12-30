@@ -28,13 +28,13 @@ export function PermissionsPanel({ api, target, members, groups, onClose, onSave
   useEffect(() => {
     let active = true;
     setError("");
-    api.access(target).then(value => { if (active) { setSummary(value); setInherits(value.inherits); setGrants(value.grants); } }).catch(failure => { if (active) setError(errorMessage(failure)); });
+    api.access(target.id).then(value => { if (active) { setSummary(value); setInherits(value.inherits); setGrants(value.grants); } }).catch(failure => { if (active) setError(errorMessage(failure)); });
     return () => { active = false; };
-  }, [api, target, attempt]);
+  }, [api, target.id, attempt]);
   function changed() { setDirty(true); setConfirmed(false); setNeedsConfirmation(false); setError(""); }
   async function save() {
     setBusy(true); setError("");
-    try { await api.saveAccess(target, { inherits, grants: inherits && target.kind === "page" ? [] : grants, confirmSelfLockout: confirmed }); }
+    try { await api.saveAccess(target.id, { inherits, grants: inherits ? [] : grants, confirmSelfLockout: confirmed }); }
     catch (failure) {
       const own = errorMessage(failure).includes("Confirm self-lockout");
       setNeedsConfirmation(own); if (!own) setError(errorMessage(failure)); setBusy(false); return;
@@ -44,21 +44,21 @@ export function PermissionsPanel({ api, target, members, groups, onClose, onSave
     try { await onSaved(); } catch { toast("The page list could not be refreshed. Reload the window to see the change.", { problem: true }); }
     onClose();
   }
-  const own = target.kind === "space" || !inherits, manage = !!summary?.canManage;
+  const manage = !!summary?.canManage;
   return <Dialog open onOpenChange={open => { if (!open && !busy) onClose(); }}><DialogContent className="pw-permissions" data-motion="dialog" showCloseButton={!busy}>
     <DialogHeader><DialogTitle>{manage ? `Share “${target.name}”` : `Who can open “${target.name}”`}</DialogTitle><DialogDescription>Only people in this workspace.</DialogDescription></DialogHeader>
     <div className="pw-permissions-body">
       {!summary && !error && <LoadingRows rows={3} label="Loading who can open it"/>}
       {summary && <>
-        {target.kind === "page" && manage && <div className="grid gap-2"><Label htmlFor="permission-mode">Who can open it</Label><Select value={inherits ? "inherit" : "chosen"} disabled={busy} onValueChange={value => { setInherits(value === "inherit"); changed(); }}><SelectTrigger id="permission-mode" className="w-full"><SelectValue/></SelectTrigger><SelectContent className="pw-permission-select"><SelectItem value="inherit">Same as the place it is in</SelectItem><SelectItem value="chosen">Only people I choose</SelectItem></SelectContent></Select></div>}
-        <PermissionDetails summary={summary} kind={target.kind} inherits={inherits} label={label}/>
-        {own && manage && <section className="grid gap-3" aria-label="People and groups">
+        {manage && <div className="grid gap-2"><Label htmlFor="permission-mode">Who can open it</Label><Select value={inherits ? "inherit" : "chosen"} disabled={busy} onValueChange={value => { setInherits(value === "inherit"); changed(); }}><SelectTrigger id="permission-mode" className="w-full"><SelectValue/></SelectTrigger><SelectContent className="pw-permission-select"><SelectItem value="inherit">Same as the place it is in</SelectItem><SelectItem value="chosen">Only people I choose</SelectItem></SelectContent></Select></div>}
+        <PermissionDetails summary={summary} inherits={inherits} label={label}/>
+        {!inherits && manage && <section className="grid gap-3" aria-label="People and groups">
           <SearchSelect className="w-full" label="Add people or groups" placeholder="Add people or groups" noun="people and groups" value="" disabled={busy} options={availablePrincipals(principals, grants).map(entry => ({ value: entry.key, label: entry.name, note: entry.note, picture: <Face type={entry.type} id={entry.id} name={entry.name}/> }))}
             onChange={key => { const entry = principals.find(value => value.key === key); if (entry) { setGrants([...grants, { principalType: entry.type, principalId: entry.id, role: "viewer" }]); changed(); } }}/>
           <ul className="pw-permission-list">{grants.map((grant, index) => <li key={`${grant.principalType}:${grant.principalId}`}><Face type={grant.principalType} id={grant.principalId} name={label(grant)}/><span>{label(grant)}</span>
             <Select value={grant.role} disabled={busy} onValueChange={role => { setGrants(grants.map((entry, position) => position === index ? { ...entry, role: role as PageRole } : entry)); changed(); }}><SelectTrigger size="sm" aria-label={`Access for ${label(grant)}`}><SelectValue/></SelectTrigger><SelectContent className="pw-permission-select">{roles.map(role => <SelectItem key={role} value={role}>{grantLabel(role)}</SelectItem>)}</SelectContent></Select>
             <Button variant="ghost" size="icon-sm" className={tapIcon} disabled={busy} aria-label={`Remove ${label(grant)}`} title="Remove" onClick={() => { setGrants(grants.filter((_, position) => position !== index)); changed(); }}><X aria-hidden="true"/></Button></li>)}</ul>
-          {!grants.length && <p role="status">{emptyGrantMessage(target.kind)}</p>}
+          {!grants.length && <p role="status">{emptyGrantMessage}</p>}
         </section>}
       </>}
       {error && <Problem retry={summary ? undefined : () => setAttempt(value => value + 1)}>{error}</Problem>}

@@ -4,7 +4,7 @@ Source-checked on November 25, 2026. The current feature and verification status
 
 ## Two different kinds of role
 
-Workspace membership is **Admin, Editor or Viewer**. Page and space grants are **editor, commenter or viewer**. A workspace Editor is not automatically an editor of a restricted page. Matching user/group grants combine at the highest role. Workspace Viewers are capped at viewer even if granted editor or commenter.
+Workspace membership is **Admin, Editor or Viewer**. Page grants are **editor, commenter or viewer**. A workspace Editor is not automatically an editor of a restricted page. Matching user/group grants combine at the highest role. Workspace Viewers are capped at viewer even if granted editor or commenter.
 
 **Owner** is the person responsible for a page, not a workspace role or superuser. **Guest** is not implemented: a nonmember has no private workspace access. A **public link** is a bearer link to a separately published, immutable snapshot, not membership or live page access.
 
@@ -24,7 +24,7 @@ All private actions require active membership in the same workspace. Except rest
 | Restore archived tree | Archived-root rules | Yes | Archived-root rules | No | No | No | No |
 | Export Markdown | Conditional | Yes | Yes | Yes | Yes | No | No private export endpoint |
 | Import Markdown/create | Destination editor required | Yes | Destination editor required | Destination editor required elsewhere | Destination editor required elsewhere; workspace Viewer cannot | No | No |
-| Manage members/invitations/groups/create spaces | Only if workspace Admin | Yes | Only if workspace Admin | No | No | No | No |
+| Manage members/invitations/groups | Only if workspace Admin | Yes | Only if workspace Admin | No | No | No | No |
 | Browse paginated audit log | No | Yes | No | No | No | No | No |
 
 An effective Commenter/Viewer on one restricted page may be an editor at a different destination; page-local roles do not govern creation elsewhere. The audit log is available only to workspace Admins and is paginated; non-admin requests are denied. Resolved audit targets may show a page title or member name/email while retaining the raw target ID; cross-company labels are not revealed. Public readers can read/copy the snapshot HTML; there is no public Markdown export API. A user may manually use its Save as PDF action, which invokes OS/browser printing, not a server-generated PDF download.
@@ -43,12 +43,12 @@ An effective Commenter/Viewer on one restricted page may be an editor at a diffe
 
 ## Overrides, inheritance and moves
 
-1. With inheritance enabled, access walks to the nearest ancestor with explicit settings; otherwise it reaches the space. Matching user/group grants at that target determine access, not a union of every ancestor.
-2. A space with **no grants** (including the company space) is open to active members as editors, subject to the workspace Viewer cap. Only Admin can initially restrict an open team space. Editors of an already restricted space may manage its sharing. Saving an empty space grant list reopens it.
+1. With inheritance enabled, access walks to the nearest ancestor with explicit settings; otherwise it reaches the top of the workspace. Matching user/group grants at that target determine access, not a union of every ancestor.
+2. A page at the top without its own list is open to active members as editors, subject to the workspace Viewer cap. Team spaces of earlier versions became main pages (`spaces.page_id`): a limited space is now a main page with the same people and groups, an open one follows the workspace. The `spaces` table and the `space_id` columns stay, so an earlier version can still run on the data.
 3. A page with inheritance **off** and **zero grants** denies non-Admins. It does not become workspace-open. Restoring inheritance removes the page's own grants. Removing one's own edit access requires explicit self-lockout confirmation.
-4. Moving requires editor on the source and destination parent/space, rejects cycles and cross-company targets, and checks the whole affected tree. Non-Admins must be able to **view every descendant**, not edit every child. Traversal includes archived descendants; because normal visibility excludes them, they can block move/archive. Admin bypasses that descendant guard.
-5. The move preview compares audiences and roles. Changed access requires explicit acknowledgement with a current impact token; stale confirmation is rejected. Explicit overrides remain in place. Inheriting pages follow the new ancestry. Cross-space moves update the entire subtree's space.
-6. Archiving preserves IDs, content, history and restrictions. Restore authorization uses editor access at the **archived root**, not normal active-page access or a child's independent grant. Restore returns that archived tree; if the former parent is missing/archived, its root returns at the space's top level. Previously separately archived descendants retain their own archive roots.
+4. Moving requires editor on the source and destination, rejects cycles and cross-company targets, and checks the whole affected tree. Non-Admins must be able to **view every descendant**, not edit every child. Traversal includes archived descendants; because normal visibility excludes them, they can block move/archive. Admin bypasses that descendant guard.
+5. The move preview compares audiences and roles. Changed access requires explicit acknowledgement with a current impact token; stale confirmation is rejected. Explicit overrides remain in place. Inheriting pages follow the new ancestry. A page moved to the top is open to the workspace unless it has its own list.
+6. Archiving preserves IDs, content, history and restrictions. Restore authorization uses editor access at the **archived root**, not normal active-page access or a child's independent grant. Restore returns that archived tree; if the former parent is missing/archived, its root returns at the top of the workspace and keeps the people it had: the list it followed is copied to it. Previously separately archived descendants retain their own archive roots.
 
 Gather public snapshots are an application capability under these matrix rules. Neander Publish deploys the entire app, and template publication registers reusable images/source metadata; neither operation copies a live workspace's data.
 

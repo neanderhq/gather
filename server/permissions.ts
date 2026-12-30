@@ -7,7 +7,7 @@ export type PageRole = "editor" | "commenter" | "viewer";
 type Db = Database | Transaction;
 type PageNode = { id: string; parentId: string | null; spaceId: string | null; inherits: boolean; archivedRootId: string | null };
 const rank: Record<PageRole, number> = { viewer: 1, commenter: 2, editor: 3 };
-const maxDepth = 256;
+export const maxDepth = 512;
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function capRole(role: PageRole | null, workspaceRole: string): PageRole | null {
@@ -42,7 +42,8 @@ async function explicitRole(db: Db, companyId: string, userId: string, target: S
   return { hasGrants: true, role };
 }
 
-// The company space (spaceId null) and spaces without explicit grants give every active member editor access.
+// A page at the top is open to every active member. `spaceId` is left from the former team spaces: where a page at the top
+// still names one, the people and groups that space was limited to keep deciding.
 async function spaceRoleFor(db: Db, companyId: string, userId: string, spaceId: string | null): Promise<PageRole | null> {
   if (!spaceId) return "editor";
   const access = await explicitRole(db, companyId, userId, eq(pageGrants.spaceId, spaceId));
@@ -156,18 +157,17 @@ export async function visibleRoles(db: Db, companyId: string, userId: string): P
 export type MoveCheck = { ok: true } | { ok: false; reason: string };
 
 // Moving needs editor access to the page and to the destination, which must be in the same company and not inside the page itself.
-// A move only changes parent/space: the page keeps its own explicit settings and restricted descendants stay restricted.
+// A move only changes the parent: the page keeps its own explicit settings and restricted descendants stay restricted.
 export async function canMove(db: Db, companyId: string, userId: string, pageId: string, target: { parentId: string | null; spaceId: string | null }): Promise<MoveCheck> {
   const page = await loadPage(db, companyId, pageId);
   if (!page || page.archivedRootId) return { ok: false, reason: "Page not found." };
   if (await effectiveRole(db, companyId, userId, pageId) !== "editor") return { ok: false, reason: "You need edit access to move this page." };
   if (!target.parentId) {
-    return await spaceRole(db, companyId, userId, target.spaceId) === "editor" ? { ok: true } : { ok: false, reason: "You need edit access to the destination space." };
+    return await spaceRole(db, companyId, userId, target.spaceId) === "editor" ? { ok: true } : { ok: false, reason: "You need edit access to the place you move it to." };
   }
   if (target.parentId === pageId) return { ok: false, reason: "A page cannot be moved into itself." };
   const parent = await loadPage(db, companyId, target.parentId);
   if (!parent || parent.archivedRootId) return { ok: false, reason: "Destination page not found." };
-  if (parent.spaceId !== target.spaceId) return { ok: false, reason: "Destination page is in a different space." };
   if (await wouldCreateLoop(db, companyId, pageId, parent.id)) return { ok: false, reason: "A page cannot be moved into one of its own subpages." };
   if (await effectiveRole(db, companyId, userId, parent.id) !== "editor") return { ok: false, reason: "You need edit access to the destination page." };
   return { ok: true };

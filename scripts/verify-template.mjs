@@ -191,12 +191,12 @@ async function main() {
     await json(await anonymous.post("/api/auth/sign-in/email",{data:{email:demo.users[0].email,password}}),503);
     await json(await anonymous.get("/api/me"),401);
     const base=`/api/companies/${demo.companyId}/pages`,welcome=fixturePages[0],restricted=fixturePages.find(page=>page.restricted);
-    assert.equal((await json(await admin.get(base))).pages.length,7);
-    assert.equal((await json(await viewer.get(base))).pages.length,6);
+    assert.equal((await json(await admin.get(base))).pages.length,9);
+    assert.equal((await json(await viewer.get(base))).pages.length,8);
     await json(await viewer.get(`${base}/${restricted.id}`),404);
     await json(await editor.get(`${base}/${restricted.id}`));
-    await json(await viewer.post(base,{data:{title:"Viewer must not create",spaceId:demo.spaces[0].id}}),404);
-    await json(await admin.post(base,{headers:{origin:"https://other.apps.neander.ai"},data:{title:"Cross-origin must not create",spaceId:demo.spaces[0].id}}),403);
+    await json(await viewer.post(base,{data:{title:"Viewer must not create",parentId:fixturePages.at(-1).id}}),404);
+    await json(await admin.post(base,{headers:{origin:"https://other.apps.neander.ai"},data:{title:"Cross-origin must not create",parentId:fixturePages.at(-1).id}}),403);
     await json(await anonymous.post("/api/auth/request-password-reset",{data:{email:"admin@pages.test"}}),mail ? 200 : 503);
     if (mail) {
       const reset=[...mail.jobs.values()].find(job=>job.message.subject==="Reset your Neander Team Wiki password");

@@ -45,13 +45,13 @@ test("coming back: a removed person returns with only the new role, and their wo
   assert.equal((await sam.who(`${base}/pages/${own}/comments`, "POST", { body: "Sam said this" })).status, 200);
   const hidden = (await admin(`${base}/pages`, "POST", { title: "Hidden" })).data.id as string;
   assert.equal((await admin(`${base}/pages/${hidden}/grants`, "PUT", { inherits: false, grants: [{ principalType: "user", principalId: sam.id, role: "editor" }] })).status, 200);
-  const spaceId = (await admin(`${base}/spaces`, "POST", { name: "Closed space" })).data.id as string;
-  assert.equal((await admin(`${base}/spaces/${spaceId}/grants`, "PUT", { grants: [{ principalType: "user", principalId: sam.id, role: "editor" }] })).status, 200);
-  const inSpace = (await admin(`${base}/pages`, "POST", { title: "In the closed space", spaceId })).data.id as string;
+  const closed = (await admin(`${base}/pages`, "POST", { title: "Closed main page" })).data.id as string;
+  assert.equal((await admin(`${base}/pages/${closed}/grants`, "PUT", { inherits: false, grants: [{ principalType: "user", principalId: sam.id, role: "editor" }] })).status, 200);
+  const below = (await admin(`${base}/pages`, "POST", { title: "Below the closed page", parentId: closed })).data.id as string;
   const groupId = (await admin(`${base}/groups`, "POST", { name: "Writers" })).data.id as string;
   assert.equal((await admin(`${base}/groups/${groupId}/members/${sam.id}`, "POST")).status, 200);
-  for (const id of [hidden, inSpace]) assert.equal((await sam.who(`${base}/pages/${id}`)).status, 200);
-  assert.equal((await kim.who(`${base}/pages/${inSpace}`)).status, 404);
+  for (const id of [hidden, below]) assert.equal((await sam.who(`${base}/pages/${id}`)).status, 200);
+  assert.equal((await kim.who(`${base}/pages/${below}`)).status, 404);
 
   assert.equal((await admin(`${base}/members/${sam.id}`, "PATCH", { status: "deactivated" })).status, 200);
   // Sharing a page they are still listed on keeps working while they are away.
@@ -69,10 +69,10 @@ test("coming back: a removed person returns with only the new role, and their wo
 
   assert.deepEqual((await again("/api/me")).data.companies.map((company: any) => company.role), ["viewer"]);
   assert.equal((await again(`${base}/pages/${own}`)).data.page.role, "viewer");
-  for (const id of [hidden, inSpace]) assert.equal((await again(`${base}/pages/${id}`)).status, 404, "earlier private access is gone");
-  assert.equal((await kim.who(`${base}/pages/${inSpace}`)).status, 404, "the closed space did not open for everyone");
+  for (const id of [hidden, below]) assert.equal((await again(`${base}/pages/${id}`)).status, 404, "earlier private access is gone");
+  assert.equal((await kim.who(`${base}/pages/${below}`)).status, 404, "the closed page did not open for everyone");
   assert.equal((await kim.who(`${base}/pages/${hidden}`)).status, 200, "other people keep their access");
-  assert.deepEqual((await store.db.select().from(schema.pageGrants).where(eq(schema.pageGrants.spaceId, spaceId))).map(row => row.principalId), [adminId]);
+  assert.deepEqual((await store.db.select().from(schema.pageGrants).where(eq(schema.pageGrants.pageId, closed))).map(row => row.principalId), [], "only administrators are left, who need no entry");
   assert.equal((await store.db.select().from(schema.groupMembers).where(eq(schema.groupMembers.userId, sam.id))).length, 0);
   assert.equal((await again(`${base}/pages/${own}/comments`)).data.threads[0].messages[0].authorName, "Sam");
   assert.equal((await again(`${base}/pages/${own}/revisions`)).data.revisions[0].authorName, "Sam");

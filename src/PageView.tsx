@@ -1,6 +1,6 @@
 import { Component, lazy, useCallback, Suspense, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { createPortal, flushSync } from "react-dom";
-import { Check, CircleCheck, CloudOff, Copy, Ellipsis, Eye, FileQuestion, Globe, LoaderCircle, RotateCcw, Star, TriangleAlert, Upload, X } from "lucide-react";
+import { Check, CircleCheck, CloudOff, Copy, Ellipsis, Eye, FileQuestion, Globe, LoaderCircle, RotateCcw, Smile, Star, TriangleAlert, Upload, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Label } from "@/components/ui/label";
@@ -15,6 +15,8 @@ import { ConfirmDialog, MoreMenu, Problem, SearchSelect, Status } from "./contro
 import { InitialsAvatar } from "./house/initials-avatar";
 import { PanelEnter } from "./house/motion";
 import { SidePanel } from "./house/side-panel";
+import { IconPicker } from "./IconPicker";
+import { PageIcon } from "./page-icon";
 import { PublicPageDialog } from "./PublicPage";
 import { day, dayTime, EmptyState, LoadingRows, pageTitle, SegmentTabs, tapIcon } from "./shell";
 import { PageBacklinks, PageTags } from "./PageTools";
@@ -28,9 +30,9 @@ const PageEditor = lazy(() => import("./PageEditor"));
 const message = (error: unknown) => error instanceof Error ? error.message
   : error && typeof error === "object" && "message" in error && typeof error.message === "string" ? error.message
   : "The page could not be opened. Please try again.";
-type Crumb = { id: string; title: string };
+type Crumb = { id: string; title: string; icon: string | null };
 type Loaded = { state: "loading" } | { state: "missing" } | { state: "error"; message: string } | { state: "ready"; page: PageDetail; breadcrumbs: Crumb[] };
-export type PageEvents = { onOpen: (id: string) => void; onShare: (id: string, name: string) => void; onAction: (kind: TreeAction, id: string) => void; onUnsaved: (unsaved: boolean) => void; onTitle: (id: string, title: string) => void; onCrumbs: (crumbs: Crumb[]) => void; onChanged: () => void };
+export type PageEvents = { onOpen: (id: string) => void; onShare: (id: string, name: string) => void; onAction: (kind: TreeAction, id: string) => void; onUnsaved: (unsaved: boolean) => void; onTitle: (id: string, title: string) => void; onIcon: (id: string, icon: string | null) => void; onCrumbs: (crumbs: Crumb[]) => void; onChanged: () => void };
 
 function EditorFallback() {
   return <LoadingRows rows={4} label="Opening the page"/>;
@@ -116,18 +118,18 @@ class PageEditorBoundary extends Component<{ children: ReactNode; onRetry: () =>
   }
 }
 
-export function PageView({ api, collab, members, userId, isAdmin, pageId, slot, events }: { api: PagesApi; collab: CollabApi; members: Member[]; userId: string; isAdmin: boolean; pageId: string; /** Where the actions of the open page go, in the header of the frame. */ slot: HTMLElement | null; events: PageEvents }) {
+export function PageView({ api, collab, members, userId, isAdmin, pageId, icon, slot, events }: { api: PagesApi; collab: CollabApi; members: Member[]; userId: string; isAdmin: boolean; pageId: string; /** As the side panel shows it, so a change by somebody else appears here too. */ icon?: string | null; /** Where the actions of the open page go, in the header of the frame. */ slot: HTMLElement | null; events: PageEvents }) {
   const [loaded, setLoaded] = useState<Loaded>({ state: "loading" }), [attempt, setAttempt] = useState(0);
   const threadId = new URLSearchParams(window.location.search).get("thread");
   useEffect(() => {
     let active = true;
     setLoaded({ state: "loading" }); events.onCrumbs([]);
     // Words typed here before that are still on their way go first, so the page opens with them.
-    (openSaver(`${api.companyId}:${pageId}`)?.save() ?? Promise.resolve()).then(() => api.page(pageId)).then(value => { if (active) { setLoaded({ state: "ready", ...value }); events.onCrumbs([...value.breadcrumbs, { id: value.page.id, title: value.page.title }]); events.onChanged(); } })
+    (openSaver(`${api.companyId}:${pageId}`)?.save() ?? Promise.resolve()).then(() => api.page(pageId)).then(value => { if (active) { setLoaded({ state: "ready", ...value }); events.onCrumbs([...value.breadcrumbs, { id: value.page.id, title: value.page.title, icon: value.page.icon }]); events.onChanged(); } })
       .catch(failure => { if (active) setLoaded(failure instanceof ApiError && failure.status === 404 ? { state: "missing" } : { state: "error", message: message(failure) }); });
     return () => { active = false; };
   }, [api, pageId, attempt]);
-  if (loaded.state === "ready") return <PageDocument key={loaded.page.id} api={api} collab={collab} members={members} userId={userId} isAdmin={isAdmin} initialThreadId={threadId} page={loaded.page} slot={slot} events={events}/>;
+  if (loaded.state === "ready") return <PageDocument key={loaded.page.id} api={api} collab={collab} members={members} userId={userId} isAdmin={isAdmin} initialThreadId={threadId} page={loaded.page} icon={icon === undefined ? loaded.page.icon : icon} slot={slot} events={events}/>;
   if (loaded.state === "loading") return <div className="pw-page"><LoadingRows rows={6} label="Opening the page"/></div>;
   if (loaded.state === "missing") return <EmptyState icon={<FileQuestion/>} title="Page not found or you don’t have access" action={<Button variant="outline" onClick={() => events.onOpen("")}>Go to Home</Button>}>It may be in the archive, or nobody has shared it with you yet. Ask a colleague to share it if you need it.</EmptyState>;
   return <Problem retry={() => setAttempt(value => value + 1)}>{loaded.message}</Problem>;
@@ -135,7 +137,7 @@ export function PageView({ api, collab, members, userId, isAdmin, pageId, slot, 
 
 // One open page. Edits autosave about a second after typing stops, always against the revision they started from.
 // A 409 stops autosaving and the editor becomes read-only until the person chooses a version in the conflict panel.
-function PageDocument({ api, collab, members, userId, isAdmin, initialThreadId, page, slot, events }: { api: PagesApi; collab: CollabApi; members: Member[]; userId: string; isAdmin: boolean; initialThreadId: string | null; page: PageDetail; slot: HTMLElement | null; events: PageEvents }) {
+function PageDocument({ api, collab, members, userId, isAdmin, initialThreadId, page, icon, slot, events }: { api: PagesApi; collab: CollabApi; members: Member[]; userId: string; isAdmin: boolean; initialThreadId: string | null; page: PageDetail; icon: string | null; slot: HTMLElement | null; events: PageEvents }) {
   const canEdit = page.role === "editor";
   const canManageSnapshot = isAdmin || page.ownerId === userId;
   const saverKey = `${api.companyId}:${page.id}`;
@@ -203,12 +205,18 @@ function PageDocument({ api, collab, members, userId, isAdmin, initialThreadId, 
     if (!conflict) return;
     setConflictBusy(true);
     try {
-      const created = await api.create({ title: `${savedTitle || "Untitled"} (my version)`.slice(0, 200), parentId: page.parentId, spaceId: page.spaceId });
+      const created = await api.create({ title: `${savedTitle || "Untitled"} (my version)`.slice(0, 200), parentId: page.parentId, icon });
       await api.save(created.id, conflict.yours.content, 1);
       events.onChanged();
       setConflictNote({ text: "Your version was saved as a new page next to this one.", copyId: created.id });
     } catch (failure) { setConflictNote({ text: message(failure) }); }
     finally { setConflictBusy(false); }
+  }
+  async function changeIcon(next: string | null) {
+    const before = icon;
+    events.onIcon(page.id, next);
+    try { events.onIcon(page.id, (await api.setIcon(page.id, next)).icon); window.dispatchEvent(new Event(commentsChanged)); }
+    catch (failure) { events.onIcon(page.id, before); toast(message(failure), { problem: true }); }
   }
   async function toggleFavorite() {
     try { await api.favorite(page.id, !favorite); setFavorite(!favorite); events.onChanged(); toast(favorite ? "Removed from your favorites." : "Added to your favorites in the side panel."); }
@@ -283,10 +291,16 @@ function PageDocument({ api, collab, members, userId, isAdmin, initialThreadId, 
     setEditorContent(result.content); setEditorKey(value => value + 1);
   }
   return <>{slot && createPortal(actions, slot)}<div className={`pw-document-layout ${panelOpen ? "pw-document-panel-open" : ""}`}><div className="pw-page" ref={printRoot}>
+    <div className="pw-head">
+    {canEdit ? <div className="pw-sign"><IconPicker icon={icon} userId={userId} onChoose={value => void changeIcon(value)}>{icon
+        ? <button type="button" data-page-sign="" aria-label="Change icon" title="Change icon"><PageIcon icon={icon}/></button>
+        : <button type="button" data-add-icon=""><Smile aria-hidden="true"/>Add icon</button>}</IconPicker></div>
+      : icon && <div className="pw-sign"><span data-page-sign=""><PageIcon icon={icon}/></span></div>}
     {canEdit
       ? <h1 className="pw-title"><input ref={titleInput} aria-label="Page title" placeholder="Untitled" maxLength={200} value={title} onChange={event => saver.editTitle(event.target.value)} onBlur={() => void saver.save()}
           onKeyDown={event => { if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); startWriting(); } if (event.key === "Escape") saver.editTitle(savedTitle); }}/></h1>
       : <h1 className="pw-title">{savedTitle || "Untitled"}</h1>}
+    </div>
     {saveState === "error" && <Problem><span>{saveError} {retrying ? "Your changes are still here. We keep trying to save them." : "Your changes are still here."}</span> <Button variant="outline" size="sm" onClick={() => void saver.save()}><RotateCcw aria-hidden="true"/>Retry</Button></Problem>}
     {pageError && <Problem>{pageError}</Problem>}
     {conflict && <section className="pw-conflict" aria-labelledby="pw-conflict-title">
@@ -310,7 +324,7 @@ function PageDocument({ api, collab, members, userId, isAdmin, initialThreadId, 
 }
 
 type ReviewInfo = NonNullable<PageDetail["review"]>;
-const doneWords: Record<string, string> = { created: "Created the page", edited: "Edited the text", moved: "Moved the page", archived: "Archived the page", restored: "Restored the page", commented: "Commented", resolved: "Resolved a comment", reopened: "Reopened a comment", access_changed: "Changed who can open it", reviewed: "Marked the page as reviewed", verified: "Marked the page as reviewed" };
+const doneWords: Record<string, string> = { icon_changed: "Changed the icon", created: "Created the page", edited: "Edited the text", moved: "Moved the page", archived: "Archived the page", restored: "Restored the page", commented: "Commented", resolved: "Resolved a comment", reopened: "Reopened a comment", access_changed: "Changed who can open it", reviewed: "Marked the page as reviewed", verified: "Marked the page as reviewed" };
 const activityWords = (row: ActivityRow) => row.action === "renamed" ? `Changed the title to “${pageTitle(row.detail ?? "")}”` : doneWords[row.action] ?? row.detail ?? row.action;
 const panelTabs = ["comments", "history", "activity", "details"] as const;
 function PageCollaborationPanel({ api, page, members, userId, isAdmin, activeThreadId, canRestore, onClose, onRestored }: { api: CollabApi; page: PageDetail; members: Member[]; userId: string; isAdmin: boolean; activeThreadId: string | null; canRestore: boolean; onClose: () => void; onRestored: (result: { revision: number; content: Block[] }) => void }) {

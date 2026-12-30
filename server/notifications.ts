@@ -166,11 +166,11 @@ export async function notificationRoute({ db, method, companyId, userId, parts }
     const all = await visibleNotifications(db, companyId, userId);
     const rows = all.slice(0, 100);
     const pageIds = [...new Set(rows.map(row => row.pageId).filter((id): id is string => !!id))];
-    const titles = new Map(pageIds.length ? (await db.select({ id: pages.id, title: pages.title }).from(pages)
-      .where(and(eq(pages.companyId, companyId), inArray(pages.id, pageIds)))).map(row => [row.id, row.title]) : []);
+    const about = new Map(pageIds.length ? (await db.select({ id: pages.id, title: pages.title, icon: pages.icon }).from(pages)
+      .where(and(eq(pages.companyId, companyId), inArray(pages.id, pageIds)))).map(row => [row.id, row]) : []);
     const names = await memberNames(db, companyId);
     return json({
-      notifications: await Promise.all(rows.map(async row => ({ id: row.id, kind: row.kind, pageId: row.pageId, pageTitle: row.pageId ? titles.get(row.pageId) ?? "" : null, threadId: row.threadId,
+      notifications: await Promise.all(rows.map(async row => ({ id: row.id, kind: row.kind, pageId: row.pageId, pageTitle: row.pageId ? about.get(row.pageId)?.title ?? "" : null, pageIcon: about.get(row.pageId ?? "")?.icon ?? null, threadId: row.threadId,
         actorId: row.actorId, actorName: row.actorId ? names.get(row.actorId) ?? "Former member" : null, createdAt: row.createdAt, readAt: row.readAt,
         ...await notificationEmailStatus(db, row, Boolean(mail.managed)) }))),
       unread: all.filter(row => !row.readAt).length,

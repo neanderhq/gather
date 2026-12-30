@@ -14,7 +14,7 @@ const words: Record<string, string> = {
   "invitation.created": "invited somebody", "invitation.sent_again": "sent an invitation again", "invitation.role_changed": "changed the role in an invitation", "invitation.cancelled": "cancelled an invitation", "invitation.accepted": "accepted an invitation",
   "group.created": "created a group", "group.renamed": "renamed a group", "group.removed": "removed a group", "group.member_added": "added somebody to a group", "group.member_removed": "removed somebody from a group",
   "space.created": "created a space", "space.renamed": "renamed a space", "space.archived": "archived a space", "space.restored": "restored a space", "space.grants_changed": "changed who can open a space",
-  "page.created": "created a page", "page.discarded": "left an empty page", "page.renamed": "renamed a page", "page.moved": "moved a page", "page.duplicated": "duplicated a page", "page.archived": "archived a page", "page.restored": "restored a page",
+  "page.created": "created a page", "page.discarded": "left an empty page", "page.renamed": "renamed a page", "page.moved": "moved a page", "page.icon_changed": "changed the icon of a page", "page.duplicated": "duplicated a page", "page.archived": "archived a page", "page.restored": "restored a page",
   "page.grants_changed": "changed who can open a page", "page.owner_changed": "changed the owner of a page", "page.review_interval_changed": "changed how often a page is reviewed",
   "page.public_snapshot_published": "made a page public", "page.public_snapshot_updated": "updated a public page", "page.public_link_replaced": "made a new public link", "page.public_snapshot_revoked": "ended a public page",
   "attachment.uploaded": "added a file to a page", "tag.renamed": "renamed a tag", "tag.removed": "removed a tag",
@@ -40,7 +40,7 @@ export function AuditLog({ companyId }: { companyId: string }) {
       </TableRow>)}</TableBody>
     </Table>
       {!rows && !error && <LoadingRows label="Loading the audit log"/>}
-      {rows && !rows.length && <EmptyState icon={<ScrollText/>} title="Nothing recorded yet">Changes to people, spaces and pages are listed here.</EmptyState>}
+      {rows && !rows.length && <EmptyState icon={<ScrollText/>} title="Nothing recorded yet">Changes to people and pages are listed here.</EmptyState>}
     </TableFrame>
     <Pager offset={offset} size={pageSize} total={Math.min(total, 100_000)} noun="events" busy={busy} onChange={setOffset}/>
   </>;

@@ -6,7 +6,8 @@ import type { CollabApi, SearchResult } from "./collabApi";
 import { Problem } from "./controls";
 import { Link, pagePath, useNav } from "./nav";
 import type { PageLink, PagesApi, TreePage } from "./pagesApi";
-import type { SpaceRef } from "./PageTree";
+import { pathOf } from "./PageDialogs";
+import { PageIcon } from "./page-icon";
 import { day, EmptyState, errorMessage, LoadingRows, pageTitle, tapIcon } from "./shell";
 
 const most = 20, recentCount = 8;
@@ -21,16 +22,11 @@ function Marked({ text, query }: { text: string; query: string }): ReactNode {
 }
 
 /** Search over the current workspace, in a window over the page: the pages opened last, and results while typing. */
-export function SearchDialog({ api, pagesApi, spaces, pages, recent, close }: { api: CollabApi; pagesApi: PagesApi; spaces: SpaceRef[]; pages: TreePage[]; recent: PageLink[]; close: () => void }) {
+export function SearchDialog({ api, pagesApi, pages, recent, close }: { api: CollabApi; pagesApi: PagesApi; pages: TreePage[]; recent: PageLink[]; close: () => void }) {
   const nav = useNav(), [typed, setTyped] = useState(""), query = typed.replace(/\s+/g, " ").trim();
   const [visited, setVisited] = useState(recent), [found, setFound] = useState<{ query: string; results: SearchResult[]; total: number } | null>(null), [error, setError] = useState(""), [attempt, setAttempt] = useState(0), [chosen, setChosen] = useState<number | null>(null), [asked, setAsked] = useState(recent.length > 0);
   const request = useRef(0), waiting = useRef(false), field = useRef<HTMLInputElement>(null), list = useRef<HTMLDivElement>(null);
   const byId = useMemo(() => new Map(pages.map(page => [page.id, page])), [pages]);
-  const place = (id: string, spaceId: string | null, spaceName?: string | null) => {
-    const above: string[] = [];
-    for (let next = byId.get(byId.get(id)?.parentId ?? ""); next && above.length < 20; next = byId.get(next.parentId ?? "")) above.unshift(pageTitle(next.title));
-    return [spaceName ?? spaces.find(space => space.id === spaceId)?.name ?? spaces[0]?.name, ...above].filter(Boolean).join(" / ");
-  };
   // Asked again each time the window opens, so a page this person may no longer open is not offered.
   useEffect(() => { let on = true; pagesApi.recent().then(value => { if (on) setVisited(value.pages); }).catch(() => undefined).finally(() => { if (on) setAsked(true); }); return () => { on = false; }; }, [pagesApi]);
   useEffect(() => {
@@ -46,8 +42,8 @@ export function SearchDialog({ api, pagesApi, spaces, pages, recent, close }: { 
   // Enter pressed before the answer was there opens the first result as soon as it is.
   useEffect(() => { if (waiting.current && found?.query === query) { waiting.current = false; if (found.results.length) open(0, false); } }, [found]);
   const all = `/search${query ? `?q=${encodeURIComponent(query)}` : ""}`;
-  const rows = query ? (found?.results ?? []).map(page => ({ id: page.id, title: page.title, place: place(page.id, page.spaceId, page.spaceName), when: page.updatedAt, text: page.snippet }))
-    : visited.slice(0, recentCount).map(page => ({ id: page.id, title: page.title, place: place(page.id, page.spaceId), when: page.visitedAt, text: "" }));
+  const rows = query ? (found?.results ?? []).map(page => ({ id: page.id, title: page.title, icon: page.icon, place: pathOf(page.id, byId), when: page.updatedAt, text: page.snippet }))
+    : visited.slice(0, recentCount).map(page => ({ id: page.id, title: page.title, icon: page.icon, place: pathOf(page.id, byId), when: page.visitedAt, text: "" }));
   const targets = [...(error && query ? [] : rows.map(row => pagePath(row.id))), all];
   // The first page is ready for Enter. Without one, nothing is chosen until an arrow key is pressed.
   const active = chosen ?? (targets.length > 1 ? 0 : -1);
@@ -80,8 +76,8 @@ export function SearchDialog({ api, pagesApi, spaces, pages, recent, close }: { 
         {!query && rows.length > 0 && <p data-search-caption="" role="presentation">Recent</p>}
         {error && query ? <Problem retry={() => setAttempt(value => value + 1)}>{error}</Problem>
           : rows.map((row, index) => <Link key={row.id} to={pagePath(row.id)} data-search-row="" {...option(index)} onClick={event => { if (!event.metaKey && !event.ctrlKey && !event.shiftKey) close(); }}>
-            <FileText aria-hidden="true"/>
-            <span data-search-words=""><span data-search-title=""><Marked text={pageTitle(row.title)} query={query}/></span>{row.text && <span data-search-text=""><Marked text={row.text} query={query}/></span>}<small>{row.place}</small></span>
+            <PageIcon icon={row.icon}/>
+            <span data-search-words=""><span data-search-title=""><Marked text={pageTitle(row.title)} query={query}/></span>{row.text && <span data-search-text=""><Marked text={row.text} query={query}/></span>}{row.place && <small>{row.place}</small>}</span>
             {row.when && <time dateTime={row.when}>{time(row.when)}</time>}
           </Link>)}
         {!query && !rows.length && !asked && <LoadingRows rows={4} label="Loading recent pages"/>}

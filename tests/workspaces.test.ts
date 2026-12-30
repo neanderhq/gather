@@ -47,7 +47,7 @@ test("an admin creates another workspace and is its admin", async context => {
   assert.deepEqual(me.companies.map((item: any) => [item.name, item.role, !!item.logo]), [["Alex Company", "admin", false], ["Second place", "admin", true]]);
   assert.equal((await alex.raw(me.companies[1].logo)).headers.get("content-type"), "image/png");
   const home = (await alex.request(`/api/companies/${companyId}`)).data;
-  assert.deepEqual([home.members.length, home.groups, home.spaces, home.invitations], [1, [], [], []]);
+  assert.deepEqual([home.members.length, home.groups, home.invitations, "spaces" in home], [1, [], [], false]);
   assert.deepEqual((await alex.request(`/api/companies/${companyId}/pages`)).data.pages, []);
   assert.deepEqual((await alex.request(`/api/companies/${companyId}/audit-log`)).data.events.map((event: any) => event.action).sort(), ["company.created", "membership.created"]);
 
@@ -151,10 +151,14 @@ test("a person of one workspace gets nothing from another one through any functi
   const alex = await join("Alex"), sam = await join("Sam");
   const secret = "Zanzibar", theirs = `/api/companies/${alex.companyId}`, own = `/api/companies/${sam.companyId}`;
   const ok = (result: { status: number; data: any }) => { assert.equal(result.status, 200, JSON.stringify(result.data)); return result.data; };
-  const space = ok(await alex.request(`${theirs}/spaces`, "POST", { name: `${secret} space` })).id, group = ok(await alex.request(`${theirs}/groups`, "POST", { name: `${secret} group` })).id;
-  const id = ok(await alex.request(`${theirs}/pages`, "POST", { title: `${secret} plan`, spaceId: space })).id;
+  // A main page, and a team space from an earlier version that became it.
+  const main = ok(await alex.request(`${theirs}/pages`, "POST", { title: `${secret} area` })).id, space = randomUUID();
+  await store.db.insert(schema.spaces).values({ id: space, companyId: alex.companyId, name: `${secret} space`, createdBy: alex.userId, pageId: main });
+  const group = ok(await alex.request(`${theirs}/groups`, "POST", { name: `${secret} group` })).id;
+  const id = ok(await alex.request(`${theirs}/pages`, "POST", { title: `${secret} plan`, spaceId: space, icon: "🦜" })).id;
   ok(await alex.request(`${theirs}/pages/${id}/content`, "PUT", { baseRevision: 1, content: text(`${secret} words`) }));
-  const slug = ok(await alex.request(`${theirs}/pages/${id}`)).page.slug;
+  const { slug, parentId } = ok(await alex.request(`${theirs}/pages/${id}`)).page;
+  assert.equal(parentId, main, "a tab that still names the space creates below the page it became");
   const thread = ok(await alex.request(`${theirs}/pages/${id}/comments`, "POST", { body: `${secret} remark` })).id, message = ok(await alex.request(`${theirs}/pages/${id}/comments`)).threads[0].messages[0].id;
   ok(await alex.request(`${theirs}/pages/${id}/tags`, "PUT", { tags: [secret.toLowerCase()] }));
   const file = await (await alex.raw(`${theirs}/pages/${id}/attachments`, "POST", Buffer.from(png, "base64"), { "content-type": "image/png", "x-file-name": `${secret}.png` })).json() as any;
@@ -169,16 +173,16 @@ test("a person of one workspace gets nothing from another one through any functi
   const page = `pages/${id}`, grants = { inherits: false, grants: [{ principalType: "user", principalId: sam.userId, role: "editor" }], confirmSelfLockout: true };
   const calls: [string, string, unknown?][] = [
     ["GET", page], ["GET", `pages/by-slug/${slug}`], ["GET", `${page}/revisions`], ["GET", `${page}/revisions/1`], ["GET", `${page}/activity`], ["GET", `${page}/comments`], ["GET", `${page}/comments/mentions?q=a`],
-    ["GET", `${page}/backlinks`], ["GET", `${page}/tags`], ["GET", `${page}/review`], ["GET", `${page}/grants`], ["GET", `${page}/export-markdown`], ["GET", `${page}/public-snapshot`], ["GET", `spaces/${space}/grants`],
+    ["GET", `${page}/backlinks`], ["GET", `${page}/tags`], ["GET", `${page}/review`], ["GET", `${page}/grants`], ["GET", `${page}/export-markdown`], ["GET", `${page}/public-snapshot`],
     ["GET", file.url.slice(theirs.length + 1)], ["GET", `members/${alex.userId}/picture/${picture}`],
     ["PATCH", page, { title: "Taken" }], ["DELETE", page], ["PUT", `${page}/content`, { baseRevision: 2, content: text("Taken") }], ["POST", `${page}/duplicate`], ["POST", `${page}/archive`], ["POST", `pages/${archived}/restore`],
-    ["POST", `${page}/revisions/1/restore`], ["POST", `${page}/move`, { parentId: null, spaceId: null }], ["POST", `${page}/move-impact`, { parentId: null, spaceId: null }], ["PUT", `${page}/grants`, grants], ["PUT", `spaces/${space}/grants`, grants],
+    ["POST", `${page}/revisions/1/restore`], ["POST", `${page}/move`, { parentId: null, spaceId: null }], ["POST", `${page}/move-impact`, { parentId: null, spaceId: null }], ["PUT", `${page}/grants`, grants], ["PATCH", page, { icon: "🎯" }],
     ["PUT", `${page}/tags`, { tags: ["taken"] }], ["PATCH", `${page}/review`, { reviewIntervalDays: 30 }], ["POST", `${page}/review`], ["PUT", `favorites/${id}`], ["DELETE", `favorites/${id}`],
     ["POST", `${page}/public-snapshot`, { newLink: false }], ["PUT", `${page}/public-snapshot`], ["DELETE", `${page}/public-snapshot`],
     ["POST", `${page}/comments`, { body: "Taken" }], ["POST", `${page}/comments/${thread}/replies`, { body: "Taken" }], ["POST", `${page}/comments/${thread}/resolve`], ["PATCH", `${page}/comments/${thread}/messages/${message}`, { body: "Taken" }], ["DELETE", `${page}/comments/${thread}/messages/${message}`],
     ["POST", `notifications/${notice}/read`], ["POST", `notifications/${notice}/retry-email`],
     ["POST", "pages", { title: "Taken", parentId: id }], ["POST", "pages", { title: "Taken", spaceId: space }], ["POST", "pages/import-markdown", { spaceId: space, files: [{ path: "a.md", content: "# Taken" }] }],
-    ["PATCH", `spaces/${space}`, { name: "Taken" }], ["POST", `spaces/${space}/archive`], ["PATCH", `groups/${group}`, { name: "Taken" }], ["DELETE", `groups/${group}`],
+    ["PATCH", `groups/${group}`, { name: "Taken" }], ["DELETE", `groups/${group}`],
     ["POST", `groups/${group}/members/${sam.userId}`], ["DELETE", `groups/${group}/members/${alex.userId}`],
     ["PATCH", `members/${alex.userId}`, { role: "viewer" }], ["PATCH", `members/${alex.userId}`, { status: "deactivated" }],
     ["PATCH", `invitations/${invitation}`, { role: "admin" }], ["DELETE", `invitations/${invitation}`], ["POST", `invitations/${invitation}/link`], ["POST", `invitations/${invitation}/resend`],
@@ -187,7 +191,7 @@ test("a person of one workspace gets nothing from another one through any functi
   // Lists: closed in the other workspace, and without a trace of it in one's own.
   const lists: [string, string, unknown?][] = [["GET", ""], ["GET", "pages"], ["GET", "pages/archived"], ["GET", "favorites"], ["GET", "recent"], ["GET", "templates"], ["GET", `search?q=${secret}`], ["GET", "tags"], ["GET", "review-due"],
     ["GET", "notifications"], ["GET", "notifications/unread-count"], ["GET", "audit-log"]];
-  const closed: [string, string, unknown?][] = [["PATCH", "", { name: "Taken" }], ["PATCH", `tags/${secret.toLowerCase()}`, { tag: "taken" }], ["DELETE", `tags/${secret.toLowerCase()}`], ["PUT", "logo", { picture: png }], ["POST", "notifications/read-all"], ["POST", "pages", { title: "Taken" }], ["POST", "groups", { name: "Taken" }], ["POST", "spaces", { name: "Taken" }], ["POST", "invitations", { email: "taken@example.test" }]];
+  const closed: [string, string, unknown?][] = [["PATCH", "", { name: "Taken" }], ["PATCH", `tags/${secret.toLowerCase()}`, { tag: "taken" }], ["DELETE", `tags/${secret.toLowerCase()}`], ["PUT", "logo", { picture: png }], ["POST", "notifications/read-all"], ["POST", "pages", { title: "Taken" }], ["POST", "groups", { name: "Taken" }], ["POST", "invitations", { email: "taken@example.test" }]];
   const tables = ["companies", "memberships", "groups", "groupMembers", "spaces", "invitations", "pages", "pageRevisions", "pageGrants", "pageFavorites", "pageTags", "commentThreads", "commentMessages", "notifications", "attachments", "publicPageSnapshots", "pageActivity"] as const;
   const state = async () => JSON.stringify(await Promise.all(tables.map(async name => (await store.db.select().from(schema[name] as typeof schema.pages).where(eq((schema[name] as typeof schema.pages).companyId, alex.companyId))).map(row => JSON.stringify(row)).sort())));
   const before = await state(), mails = sent.length;

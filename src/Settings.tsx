@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { Bell, CircleUserRound, History, KeyRound, Mail, Monitor, Moon, Network, PanelsTopLeft, Plus, Settings2, Sun, SunMoon, Tags, UserPlus, Users, UsersRound, type LucideIcon } from "lucide-react";
+import { Bell, CircleUserRound, History, KeyRound, Mail, Monitor, Moon, Network, Plus, Settings2, Sun, SunMoon, Tags, UserPlus, Users, UsersRound, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -28,16 +28,15 @@ import { SettingRow, SettingRows } from "./house/setting-row";
 import { themeKey } from "./house/theme";
 import { Link, useNav } from "./nav";
 import { count, Person } from "./PageLists";
-import type { SharingTarget, TreePage } from "./pagesApi";
 import { copyText, day, EmptyState, errorMessage, LoadingRows, roleLabel, SegmentTabs, tapSmall, tapY } from "./shell";
 import { toast } from "./toast";
 
 const personal = [["profile", "Profile"], ["password", "Password"], ["notifications", "Notifications"], ["appearance", "Appearance"]] as const;
-const company = [["general", "General"], ["members", "Members"], ["groups", "Groups"], ["spaces", "Spaces"], ["tags", "Tags"], ["audit-log", "Audit log"]] as const;
+const company = [["general", "General"], ["members", "Members"], ["groups", "Groups"], ["tags", "Tags"], ["audit-log", "Audit log"]] as const;
 type Section = (typeof personal)[number][0] | (typeof company)[number][0];
-const icons: Record<Section, LucideIcon> = { profile: CircleUserRound, password: KeyRound, notifications: Bell, appearance: SunMoon, general: Settings2, members: Users, groups: Network, spaces: PanelsTopLeft, tags: Tags, "audit-log": History };
+const icons: Record<Section, LucideIcon> = { profile: CircleUserRound, password: KeyRound, notifications: Bell, appearance: SunMoon, general: Settings2, members: Users, groups: Network, tags: Tags, "audit-log": History };
 // Everyone may look up who is here; the rest of the workspace belongs to administrators.
-const openToAll = new Set<Section>(["members", "groups", "spaces"]);
+const openToAll = new Set<Section>(["members", "groups"]);
 const allowed = (admin: boolean) => [...personal, ...company.filter(([key]) => admin || openToAll.has(key))];
 function sectionOf(address: string, admin: boolean): Section {
   const [path, query] = address.split("?"), asked = path.split("/")[2] || new URLSearchParams(query).get("section") || "profile";
@@ -48,7 +47,7 @@ export const settingsTitle = (address: string, admin: boolean) => `${allowed(adm
 const countHead = "min-w-36 whitespace-nowrap tabular-nums";
 const nameButton = `font-medium text-left ${tapSmall}`;
 const roles = (["admin", "editor", "viewer"] as const).map(value => ({ value, label: roleLabel(value) }));
-type Props = { address: string; identity: Identity; companyId: string; workspace: Workspace | null; pages: TreePage[]; refresh: () => Promise<boolean>; reload: () => Promise<void>; onShare: (target: SharingTarget) => void };
+type Props = { address: string; identity: Identity; companyId: string; workspace: Workspace | null; refresh: () => Promise<boolean>; reload: () => Promise<void> };
 type Part = Props & { base: string; admin: boolean; workspace: Workspace; /** Runs one change, loads the lists again and says how it went. */ change: (path: string, method: string, body?: unknown, done?: string) => Promise<void>; quick: (path: string, method: string, body?: unknown, done?: string) => void };
 
 export function Settings(props: Props) {
@@ -58,12 +57,12 @@ export function Settings(props: Props) {
     try { await api(base + path, method, body ?? {}); if (done) toast(done); } finally { if (await refresh()) await reload(); }
   }
   const quick = (path: string, method: string, body?: unknown, done?: string) => void change(path, method, body, done).catch(failure => toast(errorMessage(failure), { problem: true }));
-  const group = (caption: string, items: readonly (readonly [Section, string])[]) => <div role="group" aria-label={caption} className="flex gap-1 md:mb-4 md:flex-col md:gap-0.5">
-    <p className="hidden px-3 py-1 text-xs font-medium text-muted-foreground md:block">{caption}</p>
+  const group = (caption: string, items: readonly (readonly [Section, string])[]) => <div role="group" aria-label={caption} className="flex gap-1 min-[1101px]:mb-4 min-[1101px]:flex-col min-[1101px]:gap-0.5">
+    <p className="hidden px-3 py-1 text-xs font-medium text-muted-foreground min-[1101px]:block">{caption}</p>
     {items.map(([key, label]) => { const Icon = icons[key]; return <Button key={key} variant="ghost" asChild className={`h-9 justify-start gap-2.5 px-3 font-medium text-muted-foreground aria-[current=page]:bg-(--nav-active) aria-[current=page]:text-foreground ${tapY}`}><Link to={`/settings/${key}`} aria-current={key === section ? "page" : undefined}><Icon aria-hidden="true" className="size-4"/>{label}</Link></Button>; })}
   </div>;
   const nav = useRef<HTMLElement>(null);
-  // On a phone the sections are one row, and the open one may stand outside it.
+  // Up to 1100 px the sections are one row, and the open one may stand outside it.
   useEffect(() => {
     const show = () => { const row = nav.current, open = row?.querySelector<HTMLElement>('[aria-current="page"]'); if (row && open && row.scrollWidth > row.clientWidth) row.scrollLeft += open.getBoundingClientRect().left - row.getBoundingClientRect().left - (row.clientWidth - open.offsetWidth) / 2; };
     show(); void document.fonts?.ready.then(show);
@@ -71,14 +70,14 @@ export function Settings(props: Props) {
   const part = workspace && { ...props, base, admin, workspace, change, quick };
   return <div className="flex flex-col gap-6">
     <PageHeading title="Settings"/>
-    <div className="flex flex-col gap-6 md:flex-row md:gap-8">
-      <nav ref={nav} aria-label="Settings" data-stick="" className="flex w-full shrink-0 gap-1 max-md:overflow-x-auto! md:w-[206px] md:flex-col">{group("You", personal)}{group("Workspace", allowed(admin).slice(personal.length))}</nav>
+    <div className="flex flex-col gap-6 min-[1101px]:flex-row min-[1101px]:gap-8">
+      <nav ref={nav} aria-label="Settings" data-stick="" className="flex shrink-0 gap-1 max-[1100px]:static! max-[1100px]:m-0! max-[1100px]:w-full max-[1100px]:overflow-x-auto! min-[1101px]:w-[206px] min-[1101px]:flex-col">{group("You", personal)}{group("Workspace", allowed(admin).slice(personal.length))}</nav>
       <section aria-labelledby="section-heading" className="flex min-w-0 flex-1 flex-col gap-3"><PageEnter page={section}><div className="flex flex-col gap-3">
         <h2 id="section-heading" className="text-lg font-semibold tracking-normal">{title}</h2>
         {section === "profile" ? <Profile {...props}/> : section === "password" ? <Password/> : section === "notifications" ? <Notifications {...props}/> : section === "appearance" ? <Appearance/>
           : section === "audit-log" ? <AuditLog companyId={companyId}/>
           : !part ? <div data-panel=""><LoadingRows label={`Loading ${title.toLowerCase()}`}/></div>
-          : section === "general" ? <General {...part}/> : section === "members" ? <Members {...part}/> : section === "groups" ? <Groups {...part}/> : section === "spaces" ? <Spaces {...part}/> : <TagList {...part}/>}
+          : section === "general" ? <General {...part}/> : section === "members" ? <Members {...part}/> : section === "groups" ? <Groups {...part}/> : <TagList {...part}/>}
       </div></PageEnter></section>
     </div>
   </div>;
@@ -178,7 +177,7 @@ function Members({ address, identity, workspace, admin, base, change, quick }: P
   const setRole = (member: Member, role: WorkspaceRole) => member.userId === identity.user.id && role !== "admin" ? setStepDown(role) : quick(`/members/${member.userId}`, "PATCH", { role }, `${member.name} is now ${role === "viewer" ? "a viewer" : `an ${role}`}.`);
   async function copy(id: string, email: string) { try { await copyText((await api<{ url: string }>(`${base}/invitations/${id}/link`, "POST", {})).url); toast(`Invitation link for ${email} copied.`); } catch (failure) { toast(errorMessage(failure), { problem: true }); } }
   const roleSelect = (label: string, value: WorkspaceRole, onChange: (role: WorkspaceRole) => void, last = false) => <Select value={value} onValueChange={role => onChange(role as WorkspaceRole)}><SelectTrigger size="sm" aria-label={label} className="w-28"><SelectValue/></SelectTrigger><SelectContent>{roles.map(role => <SelectItem key={role.value} value={role.value} disabled={last && role.value !== "admin"}>{role.label}</SelectItem>)}</SelectContent></Select>;
-  const tools = <div data-list-tools=""><MultiSelect className="md:w-40" label="Role" all="All roles" many="roles" options={roles} value={chosen} onChange={value => { setChosen(value); list.setOffset(0); }}/><ListSearch label="Search people" placeholder="Search by name or email" value={query} onChange={list.setQuery}/>{admin && <Button onClick={() => setInvite({ email: "", role: "editor" })}><UserPlus aria-hidden="true"/>Invite people</Button>}</div>;
+  const filter = <MultiSelect className="md:w-40" label="Role" all="All roles" many="roles" options={roles} value={chosen} onChange={value => { setChosen(value); list.setOffset(0); }}/>, search = <ListSearch label="Search people" placeholder="Search by name or email" value={query} onChange={list.setQuery}/>;
   const table = tab === "invited" ? <><TableFrame label="Invited people"><Table>
       <TableHeader><TableRow><TableHead data-list-count="" className={countHead}>{count(invited.length, "invitation")}</TableHead><TableHead>Role</TableHead><TableHead>Status</TableHead><TableHead>Valid until</TableHead><Actions/></TableRow></TableHeader>
       <TableBody>{invited.slice(offset, offset + 25).map(item => { const [tone, text] = late(item) ? ["warning", "Expired"] as const : item.emailStatus && delivery[item.emailStatus] || ["info", "Invited"] as const; return <TableRow key={item.id}>
@@ -199,8 +198,11 @@ function Members({ address, identity, workspace, admin, base, change, quick }: P
       {!people.length && nothing(filtered, clear, <Users/>, tab === "deactivated" ? "Nobody is deactivated" : "No members", "People who leave are listed here. What they wrote keeps their name.")}
     </TableFrame><Pager offset={offset} size={25} total={people.length} noun="people" onChange={list.setOffset}/></>;
   return <>
-    {admin ? <Tabs value={tab} onValueChange={value => { setChosen([]); list.setTab(value); }} className="min-w-0 gap-3"><div className="overflow-x-auto py-1"><SegmentTabs label="People" items={[["members", "Members", active.length], ["invited", "Invited", pending.length], ["deactivated", "Deactivated", former.length]]}/></div>
-      <TabsContent value={tab}><PanelEnter order={["members", "invited", "deactivated"].indexOf(tab)}><div className="flex flex-col gap-3">{tools}{table}</div></PanelEnter></TabsContent></Tabs> : <>{tools}{table}</>}
+    {admin ? <Tabs value={tab} onValueChange={value => { setChosen([]); list.setTab(value); }} className="min-w-0 gap-3">
+      {/* Tabs, filter and search share one row and stay where they are on every tab. Without room the search goes below first, then the filter. */}
+      <div data-tab-tools=""><div data-tab-row=""><SegmentTabs label="People" items={[["members", "Members", active.length], ["invited", "Invited", pending.length], ["deactivated", "Deactivated", former.length]]}/></div>{filter}
+        <div data-tab-search="">{search}<Button onClick={() => setInvite({ email: "", role: "editor" })}><UserPlus aria-hidden="true"/>Invite people</Button></div></div>
+      <TabsContent value={tab}><PanelEnter order={["members", "invited", "deactivated"].indexOf(tab)}><div className="flex flex-col gap-3">{table}</div></PanelEnter></TabsContent></Tabs> : <><div data-list-tools="">{filter}{search}</div>{table}</>}
     {invite && <InviteDialog initial={invite} close={() => { setInvite(null); if (asked) nav.go("/settings/members", { replace: true }); }} run={async value => { await change("/invitations", "POST", value, `${value.email} is invited.`); list.setTab("invited"); }}/>}
     {leaving && <ConfirmDialog destructive title={`Deactivate ${leaving.name}?`} action="Deactivate" close={() => setLeaving(null)} run={() => change(`/members/${leaving.userId}`, "PATCH", { status: "deactivated" }, `${leaving.name} is deactivated.`)}>They can’t open this workspace any more. Other workspaces they are in stay as they are. What they wrote stays, with their name. You can invite them again later.</ConfirmDialog>}
     {stepDown && <ConfirmDialog title="Give up your admin role?" action={`Become ${stepDown === "viewer" ? "a viewer" : "an editor"}`} close={() => setStepDown(null)} run={() => change(`/members/${identity.user.id}`, "PATCH", { role: stepDown }, "Your role is changed.")}>You can’t undo this yourself. Another admin has to make you an admin again.</ConfirmDialog>}
@@ -219,7 +221,7 @@ function InviteDialog({ initial, close, run }: { initial: { email: string; role:
     <form className="grid gap-4" noValidate onSubmit={submit}>
       <div className="grid gap-2"><Label htmlFor="invite-email">Work email</Label><Input id="invite-email" type="email" autoComplete="off" autoFocus maxLength={254} value={email} disabled={busy} aria-invalid={!!error || undefined} onChange={event => setEmail(event.target.value)}/></div>
       <div className="grid gap-2"><Label htmlFor="invite-role">Role</Label><Select value={role} onValueChange={value => setRole(value as WorkspaceRole)} disabled={busy}><SelectTrigger id="invite-role" className="w-full"><SelectValue/></SelectTrigger><SelectContent>{roles.map(item => <SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>)}</SelectContent></Select>
-        <p className="text-sm text-muted-foreground">{role === "admin" ? "Manages people, spaces and settings, and can open every page." : role === "editor" ? "Writes pages and comments." : "Reads pages."}</p></div>
+        <p className="text-sm text-muted-foreground">{role === "admin" ? "Manages people and settings, and can open every page." : role === "editor" ? "Writes pages and comments." : "Reads pages."}</p></div>
       {error && <Problem>{error}</Problem>}
       <DialogFooter><Button type="button" variant="outline" disabled={busy} onClick={close}>Cancel</Button><Button type="submit" disabled={busy} aria-busy={busy}><PendingLabel busy={busy} label="Send invitation" pending="Sending…"/></Button></DialogFooter>
     </form>
@@ -252,28 +254,7 @@ function Groups({ address, workspace, admin, change }: Part) {
       : <PersonCell {...member}/>}/>
     {dialog?.kind === "new" && <NameDialog title="New group" placeholder="Operations" action="Create group" close={() => setDialog(null)} run={name => change("/groups", "POST", { name }, "The group is ready. Add people by choosing its name.")}/>}
     {dialog?.kind === "rename" && <NameDialog title="Rename group" initial={dialog.name} close={() => setDialog(null)} run={name => change(`/groups/${dialog.id}`, "PATCH", { name }, "The group has its new name.")}/>}
-    {dialog?.kind === "remove" && <ConfirmDialog destructive title={`Remove “${dialog.name}”?`} action="Remove group" close={() => setDialog(null)} run={() => change(`/groups/${dialog.id}`, "DELETE", {}, `“${dialog.name}” is removed.`)}>Its people stay in the workspace. They can’t open pages and spaces that were shared only with this group any more.</ConfirmDialog>}
-  </>;
-}
-
-function Spaces({ address, workspace, admin, pages, change, quick, onShare }: Part) {
-  const list = useList(address, ["active", "archived"]), { tab, query, offset } = list, [dialog, setDialog] = useState<{ kind: "new" } | { kind: "rename"; id: string; name: string } | null>(null);
-  const shown = workspace.spaces.filter(space => (tab === "archived") === !!space.archivedAt && matches(query, space.name));
-  return <>
-    <div data-list-tools=""><Select value={tab} onValueChange={list.setTab}><SelectTrigger aria-label="Show" className="md:w-40"><SelectValue/></SelectTrigger><SelectContent><SelectItem value="active">In use</SelectItem><SelectItem value="archived">Archived</SelectItem></SelectContent></Select>
-      <ListSearch label="Search spaces" placeholder="Search spaces" value={query} onChange={list.setQuery}/>{admin && <Button onClick={() => setDialog({ kind: "new" })}><Plus aria-hidden="true"/>New space</Button>}</div>
-    <TableFrame label="Spaces"><Table>
-      <TableHeader><TableRow><TableHead data-list-count="" className={countHead}>{count(shown.length, "space")}</TableHead><TableHead>Who can open it</TableHead><TableHead>Pages</TableHead><TableHead>Created by</TableHead><Actions/></TableRow></TableHeader>
-      <TableBody>{shown.slice(offset, offset + 25).map(space => { const author = workspace.members.find(member => member.userId === space.createdBy); return <TableRow key={space.id}>
-        <TableCell><span className="flex items-center gap-3"><GroupAvatar id={space.id} name={space.name} icon={PanelsTopLeft} size="small"/><span className="font-medium">{space.name}</span></span></TableCell>
-        <TableCell>{space.restricted ? "Only some people" : "Everyone here"}</TableCell><TableCell>{pages.filter(page => page.spaceId === space.id).length}</TableCell><TableCell>{author ? <Person id={author.userId} name={author.name}/> : "—"}</TableCell>
-        <TableCell data-compact-actions="" className="text-right"><MoreMenu name={space.name} items={space.archivedAt ? [admin && { label: "Restore", run: () => quick(`/spaces/${space.id}/restore`, "POST", {}, `“${space.name}” is back in the side panel.`) }] : [{ label: "Who can open it", run: () => onShare({ kind: "space", id: space.id, name: space.name }) }, admin && { label: "Rename", run: () => setDialog({ kind: "rename", id: space.id, name: space.name }) }, admin && { label: "Archive", run: () => quick(`/spaces/${space.id}/archive`, "POST", {}, `“${space.name}” is archived.`) }]}/></TableCell>
-      </TableRow>; })}</TableBody></Table>
-      {!shown.length && nothing(query, () => list.setQuery(""), <PanelsTopLeft/>, tab === "archived" ? "No archived spaces" : "No spaces yet", tab === "archived" ? "A space without pages can be archived. It waits here until you restore it." : "Give a team a place of its own for its pages.")}
-    </TableFrame>
-    <Pager offset={offset} size={25} total={shown.length} noun="spaces" onChange={list.setOffset}/>
-    {dialog?.kind === "new" && <NameDialog title="New space" description="Everyone in the workspace can open it until you choose who can." placeholder="People & culture" action="Create space" close={() => setDialog(null)} run={name => change("/spaces", "POST", { name }, `“${name}” is ready.`)}/>}
-    {dialog?.kind === "rename" && <NameDialog title="Rename space" initial={dialog.name} close={() => setDialog(null)} run={name => change(`/spaces/${dialog.id}`, "PATCH", { name }, "The space has its new name.")}/>}
+    {dialog?.kind === "remove" && <ConfirmDialog destructive title={`Remove “${dialog.name}”?`} action="Remove group" close={() => setDialog(null)} run={() => change(`/groups/${dialog.id}`, "DELETE", {}, `“${dialog.name}” is removed.`)}>Its people stay in the workspace. They can’t open pages that were shared only with this group any more.</ConfirmDialog>}
   </>;
 }
 

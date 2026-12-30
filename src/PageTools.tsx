@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { FileText, X } from "lucide-react";
+import { X } from "lucide-react";
 import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
 import { Label } from "./components/ui/label";
 import { tagsChanged, type CollabApi, type LinkedPage } from "./collabApi";
 import { Problem } from "./controls";
 import { Link, pagePath } from "./nav";
+import { PageIcon } from "./page-icon";
 import { addPageTag } from "./pageToolsModel";
 import { errorMessage, pageTitle } from "./shell";
 
@@ -20,7 +21,7 @@ export function PageBacklinks({ api, pageId }: { api: CollabApi; pageId: string 
   }, [api, pageId]);
   if (!pages.length) return null;
   return <section className="pw-page-tools pw-backlinks" aria-label="Pages that link here"><h2>Pages that link here</h2>
-    <ul data-page-rows="">{pages.map(page => <li key={page.id}><Link to={pagePath(page.id)}><FileText aria-hidden="true"/><span>{pageTitle(page.title)}</span></Link></li>)}</ul>
+    <ul data-page-rows="">{pages.map(page => <li key={page.id}><Link to={pagePath(page.id)}><PageIcon icon={page.icon}/><span>{pageTitle(page.title)}</span></Link></li>)}</ul>
   </section>;
 }
 

@@ -53,6 +53,5 @@ export type Workspace = {
   members: Member[];
   groups: { id: string; name: string }[];
   groupMembers: { groupId: string; userId: string }[];
-  spaces: { id: string; name: string; createdBy: string; createdAt: string; archivedAt: string | null; restricted: boolean }[];
   invitations: { id: string; email: string; expiresAt: string; usedAt: string | null; role: WorkspaceRole; emailStatus?: ManagedEmailStatus }[];
 };

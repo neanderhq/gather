@@ -33,7 +33,7 @@ export type ShellProps = {
   account?: { page?: { href: string; label: string }; id?: string; name?: string; role: string; email: string; image?: string; signOut: () => void; signingOut?: boolean }
   /** The destination to highlight. Pass the clicked address while a page is loading, so the highlight answers at once. */
   current: string
-  crumbs: { label: string; href?: string }[]
+  crumbs: { label: string; icon?: ReactNode; href?: string }[]
   /** Something for the open page at the right end of the header. Never a place the side panel already offers. */
   headerEnd?: ReactNode
   /** The router's link, or a button for an app whose pages have no address. */
@@ -234,8 +234,8 @@ export function AppShell(props: ShellProps) {
               <ol>{crumbs.map((crumb, index) => {
                 const last = index === crumbs.length - 1
                 return <li key={index}>{crumb.href && !last
-                  ? <Link href={crumb.href} onClick={follow(crumb.href, props.onNavigate)}>{crumb.label}</Link>
-                  : <span aria-current={last ? "page" : undefined}>{crumb.label}</span>}</li>
+                  ? <Link href={crumb.href} onClick={follow(crumb.href, props.onNavigate)}>{crumb.icon}{crumb.label}</Link>
+                  : <span aria-current={last ? "page" : undefined}>{crumb.icon}{crumb.label}</span>}</li>
               })}</ol>
             </nav>
             {headerEnd}

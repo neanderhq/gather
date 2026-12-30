@@ -13,7 +13,7 @@ import { createNotificationFeed } from "./notificationFeed";
 import { canManageWorkspacePages } from "./pageActions";
 import { ImportDialog, MoveDialog } from "./PageDialogs";
 import { ArchiveView, HomeView, InboxView, ReviewDueView, SearchView } from "./PageLists";
-import { childrenMap, Favorites, rootKey, SpaceTree, type SpaceRef, type TreeAction } from "./PageTree";
+import { childrenMap, Favorites, PageTree, top, type TreeAction } from "./PageTree";
 import { PageView } from "./PageView";
 import { openSaver, waitingSaver } from "./pageSaver";
 import { PermissionsPanel } from "./PermissionsPanel";
@@ -23,12 +23,24 @@ import { CreateMenu, EmptyState, errorMessage, LoadingRows, pageTitle, ProductMa
 import { TemplateChooser } from "./TemplateChooser";
 import { toast } from "./toast";
 import { decodePageReference, uuidPattern } from "../server/page-reference.ts";
+import { iconPicture } from "../server/icon-svg.ts";
+import { readIcon } from "../server/page-icon.ts";
+import { PageIcon } from "./page-icon";
 import "./pages.css";
 
 type Lists = { pages: TreePage[]; favorites: PageLink[]; recent: PageLink[] };
 type Open = { kind: "rename" | "move" | "archive"; page: TreePage } | { kind: "import" } | { kind: "template" } | null;
-export type Crumb = { id: string; title: string };
+export type Crumb = { id: string; title: string; icon: string | null };
 
+/** Links in a text show the icon of the page they lead to, as far as this person can open it. */
+function linkStyle(pages: TreePage[]) {
+  return pages.flatMap(({ id, icon }) => {
+    const own = readIcon(icon), picture = iconPicture(icon);
+    if (!own || !picture) return [];
+    const look = "emoji" in own ? `content: ${JSON.stringify(own.emoji)}; display: inline-block; margin-inline-end: .25em;` : `content: ""; display: inline-block; width: 1em; height: 1em; margin-inline-end: .25em; vertical-align: -.125em; background: url("${picture}") center / contain no-repeat; print-color-adjust: exact;`;
+    return [`.pw-editor .bn-editor a[href*="/p/${id}"]::before { ${look} }`];
+  }).join("\n");
+}
 // Ids of a page and everything below it in the visible tree.
 function descendants(children: Map<string, TreePage[]>, id: string) {
   const ids = new Set([id]), queue = [id];
@@ -56,15 +68,18 @@ export function PagesWorkspace({ identity, company, several, missing, menu, addr
   const currentId = uuidPattern.test(reference) ? reference.toLowerCase() : (reference && lists?.pages.find(page => page.slug === reference)?.id) || null;
   const settings = !missing && pathname.startsWith("/settings"), page = pathname.startsWith("/p/"), [view, title] = views[pathname as keyof typeof views] ?? views["/"];
   const children = useMemo(() => childrenMap(lists?.pages ?? []), [lists]);
-  const spaces: SpaceRef[] = useMemo(() => [{ id: null, name: companyName }, ...(workspace?.spaces ?? []).filter(space => !space.archivedAt).map(space => ({ id: space.id, name: space.name, restricted: space.restricted }))], [companyName, workspace]);
+  const byId = useMemo(() => new Map((lists?.pages ?? []).map(item => [item.id, item])), [lists]);
   const pictures = useMemo(() => Object.fromEntries((workspace?.members ?? []).flatMap(person => { const url = pictureUrl(companyId, person); return url ? [[person.userId, url]] : []; })), [workspace, companyId]);
   const current = currentId ? lists?.pages.find(item => item.id === currentId) : undefined;
-  const spaceOfPage = current ? spaces.find(space => space.id === current.spaceId)?.name : undefined;
   useTitle(settings ? settingsTitle(address, admin) : page ? (current || crumbs.length ? pageTitle(current?.title ?? crumbs.at(-1)?.title) : "Page") : missing ? "Not found" : title);
 
+  // An answer that was asked for before a later change does not undo that change on the screen.
+  const asked = useRef(0);
   const reload = useCallback(async () => {
-    const [tree, favorites, recent] = await Promise.all([client.tree(), client.favorites(), client.recent()]);
-    setLists({ pages: tree.pages, favorites: favorites.pages, recent: recent.pages });
+    const turn = ++asked.current, [tree, favorites, recent] = await Promise.all([client.tree(), client.favorites(), client.recent()]);
+    if (turn !== asked.current) return;
+    const next = { pages: tree.pages, favorites: favorites.pages, recent: recent.pages };
+    setLists(previous => previous && JSON.stringify(previous) === JSON.stringify(next) ? previous : next);
   }, [client]);
   const loadWorkspace = useCallback(async () => { setWorkspace(await api<Workspace>(`/api/companies/${encodeURIComponent(companyId)}`)); }, [companyId]);
   const quietly = useCallback(() => { void reload().catch(() => undefined); }, [reload]);
@@ -75,6 +90,18 @@ export function PagesWorkspace({ identity, company, several, missing, menu, addr
     Promise.all([loadWorkspace(), reload()]).catch(failure => { if (active) setLoadError(errorMessage(failure)); });
     return () => { active = false; };
   }, [loadWorkspace, reload, attempt]);
+  // What others rename, move or give an icon appears here without a click.
+  useEffect(() => {
+    const look = () => { if (document.visibilityState === "visible" && !creating.current) quietly(); };
+    window.addEventListener("focus", look);
+    const timer = window.setInterval(look, 20_000);
+    return () => { window.removeEventListener("focus", look); window.clearInterval(timer); };
+  }, [quietly]);
+  // Team spaces became pages. An address that listed them leads home.
+  useEffect(() => { if (/^\/settings(\/spaces\/?$|\/?\?(.*&)?section=spaces\b)/.test(address)) go("/", { replace: true }); else if (pathname === "/settings/spaces") go("/", { replace: true }); }, [address]);
+  const mark = page ? current?.icon : null;
+  useEffect(() => { document.querySelector('link[rel="icon"]')?.setAttribute("href", iconPicture(mark) ?? "/favicon.svg"); return () => document.querySelector('link[rel="icon"]')?.setAttribute("href", "/favicon.svg"); }, [mark]);
+  const linkSigns = useMemo(() => linkStyle(lists?.pages ?? []), [lists]);
   // Command or Ctrl K, also while writing. Before the editor sees it, so the text and the selection stay as they are.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -90,10 +117,9 @@ export function PagesWorkspace({ identity, company, several, missing, menu, addr
   // Keep the open page visible in the tree by expanding its parents.
   useEffect(() => {
     if (!currentId || !lists) return;
-    const byId = new Map(lists.pages.map(item => [item.id, item])), parents: string[] = [];
+    const parents: string[] = [];
     for (let next = byId.get(currentId); next?.parentId && parents.length < 256; next = byId.get(next.parentId)) parents.push(next.parentId);
-    const space = `collapsed:${rootKey(byId.get(currentId)?.spaceId ?? null)}`;
-    setExpanded(previous => parents.every(id => previous.has(id)) && !previous.has(space) ? previous : new Set([...previous, ...parents].filter(key => key !== space)));
+    setExpanded(previous => parents.every(id => previous.has(id)) ? previous : new Set([...previous, ...parents]));
   }, [currentId, !!lists]);
 
   // A new page that was left without a word goes away again. The server checks that nobody wrote anything.
@@ -102,7 +128,7 @@ export function PagesWorkspace({ identity, company, several, missing, menu, addr
     if (!id || currentId === id) return;
     if (seen.current !== id) return;
     blank.current = null;
-    if (waitingSaver(`${companyId}:${id}`) || lists?.pages.find(item => item.id === id)?.title) return;
+    if (waitingSaver(`${companyId}:${id}`) || byId.get(id)?.title || byId.get(id)?.icon) return;
     void client.discard(id).then(result => { if (result.gone) quietly(); }).catch(() => undefined);
   }, [currentId]);
   useEffect(() => { seen.current = currentId; }, [currentId]);
@@ -118,16 +144,15 @@ export function PagesWorkspace({ identity, company, several, missing, menu, addr
     if (unsaved.current) { toast("Your last changes are not saved yet. Save them first, then share the page.", { problem: true }); return; }
     setSharing(target);
   }, []);
-  // The new page shows in the tree right away (under an expanded parent and space) and opens; a background reload then confirms the tree.
-  async function createPage(body: { parentId?: string; spaceId?: string | null }) {
+  // The new page shows in the tree right away (under an expanded parent) and opens; a background reload then confirms the tree.
+  async function createPage(body: { parentId?: string } = {}) {
     if (creating.current) return;
     creating.current = true;
     await run(async () => {
       const created = await client.create(body), parentId = body.parentId ?? null;
-      const spaceId = parentId ? lists?.pages.find(item => item.id === parentId)?.spaceId ?? null : body.spaceId ?? null;
-      const fresh: TreePage = { id: created.id, parentId, spaceId, title: "", slug: created.slug, position: Number.MAX_SAFE_INTEGER, inherits: true, updatedAt: new Date().toISOString(), role: "editor" };
-      setLists(previous => previous && { ...previous, pages: [...previous.pages.filter(item => item.id !== fresh.id), fresh] });
-      setExpanded(previous => { const next = new Set(previous); if (parentId) next.add(parentId); next.delete(`collapsed:${rootKey(spaceId)}`); return next; });
+      const fresh: TreePage = { id: created.id, parentId, icon: null, title: "", slug: created.slug, position: Number.MAX_SAFE_INTEGER, inherits: true, updatedAt: new Date().toISOString(), role: "editor" };
+      asked.current++; setLists(previous => previous && { ...previous, pages: [...previous.pages.filter(item => item.id !== fresh.id), fresh] });
+      setExpanded(previous => { const next = new Set(previous); if (parentId) next.add(parentId); return next; });
       blank.current = created.id; open(created.id); quietly();
     });
     creating.current = false;
@@ -143,10 +168,10 @@ export function PagesWorkspace({ identity, company, several, missing, menu, addr
     toast(`“${pageTitle(item.title)}” is in the archive.`, { action: { label: "Undo", run: () => void restore(item) } });
   }
   function act(kind: TreeAction, item: TreePage) {
-    const siblings = children.get(item.parentId ?? rootKey(item.spaceId)) ?? [], index = siblings.findIndex(sibling => sibling.id === item.id);
-    const place = (beforeId?: string) => void run(async () => { await client.move(item.id, { parentId: item.parentId, spaceId: item.spaceId, beforeId }); await reload(); });
+    const siblings = (children.get(item.parentId ?? top) ?? []).filter(sibling => !sibling.outside), index = siblings.findIndex(sibling => sibling.id === item.id);
+    const place = (beforeId?: string) => void run(async () => { await client.move(item.id, { parentId: item.parentId, beforeId }); await reload(); });
     if (kind === "open") open(item.id);
-    else if (kind === "share") share({ kind: "page", id: item.id, name: pageTitle(item.title) });
+    else if (kind === "share") share({ id: item.id, name: pageTitle(item.title) });
     else if (kind === "subpage") void createPage({ parentId: item.id });
     else if (kind === "rename" || kind === "archive") setDialog({ kind, page: item });
     else if (kind === "move") { if (unsaved.current) toast("Your last changes are not saved yet. Save them first, then move the page.", { problem: true }); else setDialog({ kind, page: item }); }
@@ -158,22 +183,27 @@ export function PagesWorkspace({ identity, company, several, missing, menu, addr
   const latest = useRef({ go, open, act, lists }); latest.current = { go, open, act, lists };
   const events = useMemo(() => ({
     onOpen: (id: string) => id ? latest.current.open(id) : latest.current.go("/"),
-    onShare: (id: string, name: string) => share({ kind: "page", id, name }),
+    onShare: (id: string, name: string) => share({ id, name }),
     onAction: (kind: TreeAction, id: string) => { const item = latest.current.lists?.pages.find(entry => entry.id === id); if (item) latest.current.act(kind, item); },
     onUnsaved: (value: boolean) => { unsaved.current = value; },
     onTitle: (id: string, next: string) => {
       const rename = <Row extends { id: string; title: string }>(rows: Row[]) => rows.map(row => row.id === id ? { ...row, title: next } : row);
       setLists(previous => previous && { pages: rename(previous.pages), favorites: rename(previous.favorites), recent: rename(previous.recent) }); setCrumbs(rename);
     },
+    onIcon: (id: string, icon: string | null) => {
+      asked.current++;
+      const change = <Row extends { id: string; icon: string | null }>(rows: Row[]) => rows.map(row => row.id === id ? { ...row, icon } : row);
+      setLists(previous => previous && { pages: change(previous.pages), favorites: change(previous.favorites), recent: change(previous.recent) }); setCrumbs(change);
+    },
     onCrumbs: setCrumbs, onChanged: quietly,
   }), [quietly, share]);
 
   const alone = workspace?.members.filter(person => person.status === "active").length === 1;
   const create = canWrite ? [
-    { label: "Blank page", run: () => void createPage({ spaceId: null }) }, { label: "From a template", run: () => setDialog({ kind: "template" }) }, { label: "Import Markdown", run: () => setDialog({ kind: "import" }) },
+    { label: "Blank page", run: () => void createPage() }, { label: "From a template", run: () => setDialog({ kind: "template" }) }, { label: "Import Markdown", run: () => setDialog({ kind: "import" }) },
   ] : lists?.pages.some(item => item.role === "editor") ? [{ label: "From a template", run: () => setDialog({ kind: "template" }) }] : [];
   const trail = settings ? [{ label: "Settings" }] : !page ? [{ label: missing ? "Not found" : title }]
-    : [...(spaceOfPage && spaceOfPage !== companyName ? [{ label: spaceOfPage }] : []), ...crumbs.slice(0, -1).map(crumb => ({ label: pageTitle(crumb.title), href: href(pagePath(crumb.id)) })), { label: crumbs.length ? pageTitle(crumbs.at(-1)!.title) : current ? pageTitle(current.title) : "Page" }];
+    : crumbs.length || current ? (crumbs.length ? crumbs : [current!]).map(({ id }, index) => { const item = byId.get(id) ?? crumbs[index]; return { label: pageTitle(item.title), icon: item.icon ? <PageIcon icon={item.icon}/> : undefined, href: href(pagePath(id)) }; }) : [{ label: "Page" }];
 
   return <NavContext value={nav}><PeoplePictures value={pictures}>
     <AppShell
@@ -185,8 +215,7 @@ export function PagesWorkspace({ identity, company, several, missing, menu, addr
       ] }]}
       pages={close => lists ? <>
         <Favorites pages={lists.favorites} currentId={currentId} close={close}/>
-        <div><p data-side-caption="">Pages</p>{spaces.map(space => <SpaceTree key={space.id ?? "company"} space={space} children={children} currentId={currentId} expanded={expanded} busy={busy} canCreate={canWrite} close={close} onToggle={toggle} onAction={act}
-          onCreate={spaceId => void createPage({ spaceId })} onPermissions={() => space.id && share({ kind: "space", id: space.id, name: space.name })} onManage={admin ? () => go("/settings/spaces") : undefined}/>)}</div>
+        <PageTree children={children} currentId={currentId} expanded={expanded} busy={busy} close={close} onToggle={toggle} onAction={act} onCreate={canWrite ? () => void createPage() : undefined}/>
       </> : loadError ? null : <LoadingRows rows={6} label="Loading pages"/>}
       manage={[{ href: href("/trash"), label: "Archive", icon: Archive }, { href: href("/inbox"), label: "Notifications", icon: Bell, count: unread || undefined }, { href: href("/settings"), label: "Settings", icon: Gear }]}
       account={{ page: { href: href("/settings/profile"), label: "Your account" }, id: identity.user.id, name: identity.user.name, email: identity.user.email, role: roleLabel(company.role), image: identity.user.picture ? pictureUrl(companyId, { userId: identity.user.id, picture: identity.user.picture }) : undefined, signingOut,
@@ -195,26 +224,27 @@ export function PagesWorkspace({ identity, company, several, missing, menu, addr
       crumbs={trail} headerEnd={<div ref={setSlot} data-page-actions=""/>}
       onNavigate={(event, target) => { event.preventDefault(); navigate(target); }}>
       {loadError ? <Problem retry={() => setAttempt(value => value + 1)}>{loadError}</Problem>
-        : settings ? <Settings key={companyId} address={address} identity={identity} companyId={companyId} workspace={workspace} pages={lists?.pages ?? []} refresh={refresh} reload={async () => { await Promise.all([loadWorkspace(), reload()]); }} onShare={share}/>
+        : settings ? <Settings key={companyId} address={address} identity={identity} companyId={companyId} workspace={workspace} refresh={refresh} reload={async () => { await Promise.all([loadWorkspace(), reload()]); }}/>
         : <PageEnter page={pathname}>
-          {page ? <PageView key={`${companyId}:${version}`} api={client} collab={collaboration} members={workspace?.members ?? []} userId={identity.user.id} isAdmin={admin} pageId={reference} slot={slot} events={events}/>
+          {page ? <PageView key={`${companyId}:${version}`} api={client} collab={collaboration} members={workspace?.members ?? []} userId={identity.user.id} isAdmin={admin} pageId={reference} icon={current?.icon} slot={slot} events={events}/>
             : missing ? <EmptyState icon={<FileQuestion/>} title="Not found or you don’t have access" action={<Button variant="outline" onClick={() => go("/")}>Go to Home</Button>}>Ask a colleague for an invitation if you need this workspace.</EmptyState>
             : <div className="flex flex-col gap-6">
-              {view === "archive" ? <ArchiveView key={companyId} api={client} spaces={spaces} version={archiveVersion} onRestore={(item: ArchivedPage) => restore(item)}/>
-                : view === "search" ? <SearchView key={companyId} api={collaboration} members={workspace?.members ?? []} spaces={spaces} address={address}/>
+              {view === "archive" ? <ArchiveView key={companyId} api={client} version={archiveVersion} onRestore={(item: ArchivedPage) => restore(item)}/>
+                : view === "search" ? <SearchView key={companyId} api={collaboration} members={workspace?.members ?? []} pages={lists?.pages ?? []} address={address}/>
                 : view === "inbox" ? <InboxView key={companyId} api={collaboration} feed={feed}/>
                 : view === "review-due" ? <ReviewDueView key={companyId} api={collaboration} pages={lists?.pages ?? []} userId={identity.user.id} role={company.role}/>
-                : <HomeView recent={lists?.recent ?? []} pages={lists?.pages ?? []} spaces={spaces} loading={!lists} actions={<CreateMenu label="New page" items={create}/>}
-                  empty={<EmptyState icon={<FileText/>} title={canWrite ? "Write your first page" : "No pages to read yet"} action={canWrite && <div className="flex flex-wrap justify-center gap-2"><CreateMenu label="New page" items={create}/>{admin && (alone ? <Button variant="outline" onClick={() => go("/settings/members?invite=1")}>Invite people</Button> : <Button variant="outline" onClick={() => go("/settings/spaces")}>Set up a team space</Button>)}</div>}>{admin && alone ? "Start with a handbook for everyone, then invite the people who should read it and write with you." : canWrite ? "Start with a handbook for everyone, or give a team a space of its own." : "Pages appear here as soon as somebody shares them with you."}</EmptyState>}/>}
+                : <HomeView recent={lists?.recent ?? []} pages={lists?.pages ?? []} loading={!lists} actions={<CreateMenu label="New page" items={create}/>}
+                  empty={<EmptyState icon={<FileText/>} title={canWrite ? "Write your first page" : "No pages to read yet"} action={canWrite && <div className="flex flex-wrap justify-center gap-2"><CreateMenu label="New page" items={create}/>{admin && alone && <Button variant="outline" onClick={() => go("/settings/members?invite=1")}>Invite people</Button>}</div>}>{admin && alone ? "Start with a handbook for everyone, then invite the people who should read it and write with you." : canWrite ? "Start with a handbook for everyone, or a main page for one team." : "Pages appear here as soon as somebody shares them with you."}</EmptyState>}/>}
             </div>}
         </PageEnter>}
     </AppShell>
-    {finding && <SearchDialog api={collaboration} pagesApi={client} spaces={spaces} pages={lists?.pages ?? []} recent={lists?.recent ?? []} close={() => setFinding(false)}/>}
-    {sharing && <PermissionsPanel key={`${companyId}:${sharing.kind}:${sharing.id}`} api={client} target={sharing} members={workspace?.members ?? []} groups={workspace?.groups ?? []} onClose={() => setSharing(null)} onSaved={async () => { if (page) setVersion(value => value + 1); await Promise.all([reload(), loadWorkspace()]); }}/>}
-    {dialog?.kind === "template" && <TemplateChooser api={client} pages={lists?.pages ?? []} spaces={spaces} anywhere={canWrite} onClose={() => setDialog(null)} onCreated={id => { setDialog(null); quietly(); open(id); }}/>}
-    {dialog?.kind === "import" && <ImportDialog api={client} spaces={spaces} close={() => setDialog(null)} onImported={async imported => { await reload(); toast(`${imported} ${imported === 1 ? "page was" : "pages were"} imported.`); }}/>}
+    {page && linkSigns && <style>{linkSigns}</style>}
+    {finding && <SearchDialog api={collaboration} pagesApi={client} pages={lists?.pages ?? []} recent={lists?.recent ?? []} close={() => setFinding(false)}/>}
+    {sharing && <PermissionsPanel key={`${companyId}:${sharing.id}`} api={client} target={sharing} members={workspace?.members ?? []} groups={workspace?.groups ?? []} onClose={() => setSharing(null)} onSaved={async () => { if (page) setVersion(value => value + 1); await Promise.all([reload(), loadWorkspace()]); }}/>}
+    {dialog?.kind === "template" && <TemplateChooser api={client} pages={lists?.pages ?? []} anywhere={canWrite} onClose={() => setDialog(null)} onCreated={id => { setDialog(null); quietly(); open(id); }}/>}
+    {dialog?.kind === "import" && <ImportDialog api={client} pages={lists?.pages ?? []} close={() => setDialog(null)} onImported={async imported => { await reload(); toast(`${imported} ${imported === 1 ? "page was" : "pages were"} imported.`); }}/>}
     {dialog?.kind === "rename" && <NameDialog title="Rename page" label="Title" initial={dialog.page.title} placeholder="Untitled" min={0} max={200} close={() => setDialog(null)} run={async name => { await client.rename(dialog.page.id, name); openSaver(`${companyId}:${dialog.page.id}`)?.renamed(name); events.onTitle(dialog.page.id, name); await reload(); }}/>}
-    {dialog?.kind === "move" && <MoveDialog api={client} page={dialog.page} pages={lists?.pages ?? []} spaces={spaces} blocked={descendants(children, dialog.page.id)} close={() => setDialog(null)} onMoved={async parentId => { if (parentId) setExpanded(previous => new Set([...previous, parentId])); if (page) setVersion(value => value + 1); await reload(); toast(`“${pageTitle(dialog.page.title)}” was moved.`); }}/>}
+    {dialog?.kind === "move" && <MoveDialog api={client} page={dialog.page} pages={lists?.pages ?? []} anywhere={canWrite} blocked={descendants(children, dialog.page.id)} close={() => setDialog(null)} onMoved={async parentId => { if (parentId) setExpanded(previous => new Set([...previous, parentId])); if (page) setVersion(value => value + 1); await reload(); toast(`“${pageTitle(dialog.page.title)}” was moved.`); }}/>}
     {dialog?.kind === "archive" && <ConfirmDialog title={`Archive “${pageTitle(dialog.page.title)}”?`} action="Archive" close={() => setDialog(null)} run={() => archive(dialog.page)}>{descendants(children, dialog.page.id).size > 1 ? "The page and its subpages leave the side panel for everyone." : "The page leaves the side panel for everyone."} If it is public, its public link stops working. You can restore it from the archive.</ConfirmDialog>}
   </PeoplePictures></NavContext>;
 }

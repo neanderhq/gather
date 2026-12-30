@@ -18,6 +18,4 @@ export function moveNeedsReview(impact: { changed: boolean; token: string }, pre
   return impact.changed && (!acknowledged || preview?.token !== impact.token);
 }
 
-export function emptyGrantMessage(kind: "page" | "space") {
-  return kind === "page" ? "Nobody is chosen yet, so only admins can open this page. You may not be able to open it yourself any more." : "Nobody is chosen, so everyone in the workspace can open this space.";
-}
+export const emptyGrantMessage = "Nobody is chosen yet, so only admins can open this page. You may not be able to open it yourself any more.";

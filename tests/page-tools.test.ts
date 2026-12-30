@@ -95,7 +95,7 @@ test("page tool clients send template destinations, backlink navigation IDs and 
     const body = options?.body ? JSON.parse(String(options.body)) : undefined;
     requests.push({ path: requestPath, method: options?.method ?? "GET", body, credentials: options?.credentials });
     const response = requestPath.endsWith("/templates") ? { templates }
-      : requestPath.endsWith("/backlinks") ? { pages: [{ id: "source-page", title: "Source page", slug: "source", spaceId: null }] }
+      : requestPath.endsWith("/backlinks") ? { pages: [{ id: "source-page", title: "Source page", slug: "source", icon: null }] }
       : options?.method === "PUT" ? { tags: body.tags }
       : requestPath.endsWith("/tags") ? { tags: ["release notes"] }
       : { id: "created", slug: "created" };
@@ -110,8 +110,8 @@ test("page tool clients send template destinations, backlink navigation IDs and 
     const client = pagesApi("company / one"), collab = collabApi("company / one");
     assert.deepEqual((await client.templates()).templates.map(template => template.name), ["Handbook", "SOP", "Meeting notes"]);
     for (const template of templates) {
-      await client.create({ templateId: template.id, parentId: "editable-parent", spaceId: "destination-space" });
-      assert.deepEqual(requests.at(-1)?.body, { templateId: template.id, parentId: "editable-parent", spaceId: "destination-space" });
+      await client.create({ templateId: template.id, parentId: "editable-parent" });
+      assert.deepEqual(requests.at(-1)?.body, { templateId: template.id, parentId: "editable-parent" });
     }
     await client.page("../auth/sign-out?role=admin#fragment");
     assert.match(requests.at(-1)!.path, /pages\/by-slug\/\.\.%2Fauth%2Fsign-out%3Frole%3Dadmin%23fragment$/);

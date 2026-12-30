@@ -89,6 +89,12 @@ async function validInvitation(tx: Transaction, token: string) {
   if (!invite || invite.usedAt || invite.cancelledAt || invite.expiresAt <= new Date()) return fail(400, "This invitation is invalid, expired or already used.");
   return invite;
 }
+// Takes one entry off a list of people. A former team space without any entry would be open to everyone, so its last one passes to an administrator.
+async function dropGrant(tx: Transaction, grant: typeof pageGrants.$inferSelect, heir: { principalType: "user"; principalId: string }) {
+  const others = grant.spaceId ? await tx.select({ id: pageGrants.id }).from(pageGrants).where(and(eq(pageGrants.companyId, grant.companyId), eq(pageGrants.spaceId, grant.spaceId), ne(pageGrants.id, grant.id))).limit(1) : [];
+  if (grant.spaceId && !others.length) await tx.update(pageGrants).set({ ...heir, role: "editor" }).where(eq(pageGrants.id, grant.id));
+  else await tx.delete(pageGrants).where(eq(pageGrants.id, grant.id));
+}
 // Joins (or comes back to) the workspace the invitation is for. A returning person starts from the new invitation alone:
 // access given to them by name before they left is dropped, while everything they wrote keeps their name.
 async function acceptInvitation(tx: Transaction, actor: { id: string; email: string }, token: string, signingIn = false) {
@@ -102,10 +108,7 @@ async function acceptInvitation(tx: Transaction, actor: { id: string; email: str
   if (existing) {
     const former = await tx.select().from(pageGrants).where(and(eq(pageGrants.companyId, companyId), eq(pageGrants.principalType, "user"), eq(pageGrants.principalId, actor.id)));
     for (const grant of former) {
-      const others = grant.spaceId ? await tx.select({ id: pageGrants.id }).from(pageGrants).where(and(eq(pageGrants.companyId, companyId), eq(pageGrants.spaceId, grant.spaceId), ne(pageGrants.id, grant.id))).limit(1) : [];
-      // A space without any entry is open to everyone, so its last entry passes to the administrator who invited them.
-      if (grant.spaceId && !others.length) await tx.update(pageGrants).set({ principalId: invite.invitedBy, role: "editor" }).where(eq(pageGrants.id, grant.id));
-      else await tx.delete(pageGrants).where(eq(pageGrants.id, grant.id));
+      await dropGrant(tx, grant, { principalType: "user", principalId: invite.invitedBy });
     }
     await tx.delete(groupMembers).where(and(eq(groupMembers.companyId, companyId), eq(groupMembers.userId, actor.id)));
     await tx.update(memberships).set({ role, status: "active" }).where(mine);
@@ -140,11 +143,11 @@ export function createApp(options: { db: Database; origin: string; secret: strin
   const pageRoutes = createPageRoutes(db, options.uploadDir ?? process.env.UPLOAD_DIR ?? ".data/uploads", mail, origin, options.attachmentStorage === "database" || (options.attachmentStorage !== "filesystem" && environment === "production"), options.secret);
   async function auditDeniedMutation(request: Request) {
     if (request.headers.get("origin") !== origin) return;
-    const match = new URL(request.url).pathname.match(/^\/api\/companies\/([^/]+)\/(pages|spaces|members)\/([^/]+)(?:\/(grants|public-snapshot|archive|restore))?$/);
+    const match = new URL(request.url).pathname.match(/^\/api\/companies\/([^/]+)\/(pages|members)\/([^/]+)(?:\/(grants|public-snapshot|archive|restore))?$/);
     if (!match) return;
     const [, companyId, resource, target, operation] = match;
     if (resource === "pages" && !uuidPattern.test(target)) return;
-    const action = operation === "grants" && request.method === "PUT" ? `${resource === "pages" ? "page" : "space"}.grants_changed`
+    const action = operation === "grants" && request.method === "PUT" ? "page.grants_changed"
       : resource === "pages" && operation === "public-snapshot" && ["POST", "PUT", "DELETE"].includes(request.method) ? `page.public_snapshot_${request.method === "POST" ? "published" : request.method === "PUT" ? "updated" : "revoked"}`
       : resource === "pages" && (operation === "archive" || operation === "restore") && request.method === "POST" ? `page.${operation === "archive" ? "archived" : "restored"}`
       : resource === "members" && !operation && request.method === "PATCH" ? "membership.changed" : null;
@@ -285,7 +288,7 @@ export function createApp(options: { db: Database; origin: string; secret: strin
       const match = path.match(/^\/api\/public\/pages\/([a-f0-9]{64})$/);
       if (method !== "GET" || !match) return fail(404, "Page not found.");
       const [snapshot] = await db.select({ title: publicPageSnapshots.title, slug: publicPageSnapshots.slug,
-        content: publicPageSnapshots.content, revision: publicPageSnapshots.revision }).from(publicPageSnapshots)
+        icon: publicPageSnapshots.icon, content: publicPageSnapshots.content, revision: publicPageSnapshots.revision }).from(publicPageSnapshots)
         .where(eq(publicPageSnapshots.tokenHash, hash(match[1]))).limit(1);
       if (!snapshot) return fail(404, "Page not found.");
       return json({ page: snapshot });
@@ -298,12 +301,12 @@ export function createApp(options: { db: Database; origin: string; secret: strin
     const publicPage = path.match(/^\/public\/([a-f0-9]{64})$/);
     if (publicPage) {
       if (method !== "GET") return fail(404, "Page not found.");
-      const [snapshot] = await db.select({ title: publicPageSnapshots.title, content: publicPageSnapshots.content }).from(publicPageSnapshots)
+      const [snapshot] = await db.select({ title: publicPageSnapshots.title, icon: publicPageSnapshots.icon, content: publicPageSnapshots.content }).from(publicPageSnapshots)
         .where(eq(publicPageSnapshots.tokenHash, hash(publicPage[1]))).limit(1);
       if (!snapshot) return fail(404, "Page not found.");
-      return new Response(publicPageDocument(snapshot.title, snapshot.content), { headers: {
+      return new Response(publicPageDocument(snapshot.title, snapshot.content, snapshot.icon), { headers: {
         "Content-Type": "text/html; charset=utf-8",
-        "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; img-src https: http:; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; sandbox allow-scripts",
+        "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; img-src https: http: data:; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; sandbox allow-scripts",
       } });
     }
     if (path === "/api/invitations/preview" && method === "POST") {
@@ -472,8 +475,6 @@ export function createApp(options: { db: Database; origin: string; secret: strin
         .innerJoin(user, eq(user.id, memberships.userId)).leftJoin(userPreferences, eq(userPreferences.userId, memberships.userId)).where(eq(memberships.companyId, companyId));
       const groupList = await db.select().from(groups).where(eq(groups.companyId, companyId));
       const groupMemberList = await db.select().from(groupMembers).where(eq(groupMembers.companyId, companyId));
-      const limited = new Set((await db.selectDistinct({ id: pageGrants.spaceId }).from(pageGrants).where(and(eq(pageGrants.companyId, companyId), isNotNull(pageGrants.spaceId)))).map(row => row.id));
-      const spaceList = await db.select().from(spaces).where(eq(spaces.companyId, companyId));
       const invitationRows = membership.role === "admin" ? await db.select({
         id: invitations.id, email: invitations.email, expiresAt: invitations.expiresAt, usedAt: invitations.usedAt, role: invitations.role,
       }).from(invitations).where(and(eq(invitations.companyId, companyId), isNull(invitations.cancelledAt))).orderBy(desc(invitations.createdAt)) : [];
@@ -482,7 +483,7 @@ export function createApp(options: { db: Database; origin: string; secret: strin
         .where(and(eq(managedEmailJobs.kind, "invitation"), inArray(managedEmailJobs.subjectRef, invitationRows.map(row => row.id)))).orderBy(managedEmailJobs.expiresAt) : [];
       const emailStatus = new Map(emailJobs.map(job => [job.id, managedEmailLabel(job.status)]));
       const invitationList = invitationRows.map(row => ({ ...row, emailStatus: emailStatus.get(row.id) }));
-      return json({ company, membership, members, groups: groupList, groupMembers: groupMemberList, spaces: spaceList.map(space => ({ ...space, restricted: limited.has(space.id) })), invitations: invitationList });
+      return json({ company, membership, members, groups: groupList, groupMembers: groupMemberList, invitations: invitationList });
     }
     if (resource === "logo" && method === "PUT") {
       const picture = readPicture((await bodyOf(request, pictureRequestLimit)).picture);
@@ -620,48 +621,33 @@ export function createApp(options: { db: Database; origin: string; secret: strin
         }
         return { ok: true };
       }
-      if ((resource === "groups" || resource === "spaces") && method === "POST") {
+      if (resource === "groups" && method === "POST") {
         const id = randomUUID();
         const name = field(body, "name", 2, 80);
-        if (resource === "groups") await tx.insert(groups).values({ id, companyId, name });
-        else await tx.insert(spaces).values({ id, companyId, name, createdBy: current.id });
-        await audit(tx, companyId, current.id, resource === "groups" ? "group.created" : "space.created", id);
+        await tx.insert(groups).values({ id, companyId, name });
+        await audit(tx, companyId, current.id, "group.created", id);
         return { id };
       }
-      const placeMatch = resource.match(/^(groups|spaces)\/([^/]+)(?:\/(archive|restore))?$/);
-      if (placeMatch) {
-        const [, kind, id, operation] = placeMatch;
-        const table = kind === "groups" ? groups : spaces, noun = kind === "groups" ? "group" : "space";
-        const [place] = await tx.select({ name: table.name }).from(table).where(and(eq(table.companyId, companyId), eq(table.id, id))).for("update");
-        if (!place) return fail(404, `This ${noun} is not in your workspace.`);
-        if (!operation && method === "PATCH") {
+      const [, renameId] = resource.match(/^groups\/([^/]+)$/) ?? [];
+      if (renameId) {
+        const id = renameId, here = and(eq(groups.companyId, companyId), eq(groups.id, id));
+        const [group] = await tx.select({ name: groups.name }).from(groups).where(here).for("update");
+        if (!group) return fail(404, "This group is not in your workspace.");
+        if (method === "PATCH") {
           const name = field(body, "name", 2, 80);
-          if (name !== place.name) {
-            await tx.update(table).set({ name }).where(and(eq(table.companyId, companyId), eq(table.id, id)));
-            await audit(tx, companyId, current.id, `${noun}.renamed`, id);
+          if (name !== group.name) {
+            await tx.update(groups).set({ name }).where(here);
+            await audit(tx, companyId, current.id, "group.renamed", id);
           }
           return { ok: true };
         }
-        if (kind === "groups" && !operation && method === "DELETE") {
-          const held = await tx.select().from(pageGrants).where(and(eq(pageGrants.companyId, companyId), eq(pageGrants.principalType, "group"), eq(pageGrants.principalId, id)));
-          for (const grant of held) {
-            const others = grant.spaceId ? await tx.select({ id: pageGrants.id }).from(pageGrants).where(and(eq(pageGrants.companyId, companyId), eq(pageGrants.spaceId, grant.spaceId), ne(pageGrants.id, grant.id))).limit(1) : [];
-            // A space without any entry is open to everyone, so its last entry passes to the administrator.
-            if (grant.spaceId && !others.length) await tx.update(pageGrants).set({ principalType: "user", principalId: current.id, role: "editor" }).where(eq(pageGrants.id, grant.id));
-            else await tx.delete(pageGrants).where(eq(pageGrants.id, grant.id));
+        if (method === "DELETE") {
+          for (const grant of await tx.select().from(pageGrants).where(and(eq(pageGrants.companyId, companyId), eq(pageGrants.principalType, "group"), eq(pageGrants.principalId, id)))) {
+            await dropGrant(tx, grant, { principalType: "user", principalId: current.id });
           }
           await tx.delete(groupMembers).where(and(eq(groupMembers.companyId, companyId), eq(groupMembers.groupId, id)));
-          await tx.delete(groups).where(and(eq(groups.companyId, companyId), eq(groups.id, id)));
-          await audit(tx, companyId, current.id, "group.removed", `${id}:${place.name}`);
-          return { ok: true };
-        }
-        if (kind === "spaces" && operation && method === "POST") {
-          if (operation === "archive") {
-            const count = await tx.$count(pages, and(eq(pages.companyId, companyId), eq(pages.spaceId, id), isNull(pages.archivedAt)));
-            if (count) return fail(409, `This space still has ${count} ${count === 1 ? "page" : "pages"}. Move or archive ${count === 1 ? "it" : "them"} first.`);
-          }
-          await tx.update(spaces).set({ archivedAt: operation === "archive" ? new Date() : null }).where(and(eq(spaces.companyId, companyId), eq(spaces.id, id)));
-          await audit(tx, companyId, current.id, operation === "archive" ? "space.archived" : "space.restored", id);
+          await tx.delete(groups).where(here);
+          await audit(tx, companyId, current.id, "group.removed", `${id}:${group.name}`);
           return { ok: true };
         }
         return fail(404, "Not found.");

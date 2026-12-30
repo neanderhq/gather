@@ -4,10 +4,10 @@ import { uuidPattern } from "../server/page-reference.ts";
 // Typed client for the Step 2 page routes in server/pages.ts. The server decides access; these helpers only shape requests.
 export type PageRole = "editor" | "commenter" | "viewer";
 export type Block = Record<string, unknown>;
-export type TreePage = { id: string; parentId: string | null; spaceId: string | null; title: string; slug: string; position: number; inherits: boolean; updatedAt: string; role: PageRole };
-export type PageLink = { id: string; title: string; spaceId: string | null; /** Only in the list of pages opened last. */ visitedAt?: string };
+export type TreePage = { id: string; parentId: string | null; /** It is below a page this person can’t open. */ outside?: boolean; title: string; icon: string | null; slug: string; position: number; inherits: boolean; updatedAt: string; role: PageRole };
+export type PageLink = { id: string; title: string; icon: string | null; /** Only in the list of pages opened last. */ visitedAt?: string };
 export type PageDetail = {
-  id: string; title: string; slug: string; spaceId: string | null; parentId: string | null; ownerId: string;
+  id: string; title: string; icon: string | null; slug: string; parentId: string | null; ownerId: string;
   content: Block[]; revision: number; inherits: boolean; updatedAt: string; role: PageRole; favorite: boolean;
   tags?: string[]; review?: Review;
 };
@@ -16,8 +16,8 @@ export type Review = {
   lastReviewedBy: string | null; lastReviewedByName: string | null; state: "verified" | "stale" | "unreviewed"; dueAt: string | null;
 };
 export type Conflict = { message: string; current: { revision: number; content: Block[] }; yours: { baseRevision: number; content: Block[] } };
-export type ArchivedPage = { id: string; title: string; spaceId: string | null; archivedAt: string };
-export type PageTemplate = { id: string; name: string; description: string; title: string };
+export type ArchivedPage = { id: string; title: string; icon: string | null; archivedAt: string };
+export type PageTemplate = { id: string; name: string; description: string; title: string; icon: string };
 
 /** What everyone with the link sees. `url` is missing for links made before they were kept. */
 export type PublicPage = { published: false } | { published: true; url: string | null; publishedAt: string; current: boolean };
@@ -41,15 +41,15 @@ export function pagesApi(companyId: string) {
       if (!reference) return Promise.reject(new ApiError("Page not found.", 404));
       const segment = apiPathSegment(reference);
       const path = uuidPattern.test(reference) ? segment : `by-slug/${segment}`;
-      return api<{ page: PageDetail; breadcrumbs: { id: string; title: string }[] }>(`${base}/pages/${path}`);
+      return api<{ page: PageDetail; breadcrumbs: { id: string; title: string; icon: string | null }[] }>(`${base}/pages/${path}`);
     },
     publicSnapshotStatus: (id: string) => api<PublicPage>(`${base}/pages/${apiPathSegment(id)}/public-snapshot`),
     publishSnapshot: (id: string, newLink = false) => api<{ published: true; url: string }>(`${base}/pages/${apiPathSegment(id)}/public-snapshot`, "POST", { newLink }),
     updateSnapshot: (id: string) => api<{ ok: true }>(`${base}/pages/${apiPathSegment(id)}/public-snapshot`, "PUT", {}),
     revokeSnapshot: (id: string) => api<{ ok: true; published: false }>(`${base}/pages/${apiPathSegment(id)}/public-snapshot`, "DELETE", {}),
     templates: () => api<{ templates: PageTemplate[] }>(`${base}/templates`),
-    create: (body: { title?: string; parentId?: string | null; spaceId?: string | null; templateId?: string }) => api<{ id: string; slug: string }>(`${base}/pages`, "POST", body),
-    importMarkdown: (spaceId: string | null, files: { path: string; content: string }[]) => api<{ imported: number; pages: { id: string; title: string; path: string }[] }>(`${base}/pages/import-markdown`, "POST", { spaceId, files }),
+    create: (body: { title?: string; parentId?: string | null; icon?: string | null; templateId?: string }) => api<{ id: string; slug: string }>(`${base}/pages`, "POST", body),
+    importMarkdown: (parentId: string | null, files: { path: string; content: string }[]) => api<{ imported: number; pages: { id: string; title: string; path: string }[] }>(`${base}/pages/import-markdown`, "POST", { parentId, files }),
     async exportMarkdown(id: string) {
       let response: Response;
       try { response = await fetch(`${base}/pages/${apiPathSegment(id)}/export-markdown`, { credentials: "same-origin" }); }
@@ -62,11 +62,12 @@ export function pagesApi(companyId: string) {
       return response.blob();
     },
     rename: (id: string, title: string) => api<{ ok: true; title: string }>(`${base}/pages/${apiPathSegment(id)}`, "PATCH", { title }),
+    setIcon: (id: string, icon: string | null) => api<{ ok: true; icon: string | null }>(`${base}/pages/${apiPathSegment(id)}`, "PATCH", { icon }),
     duplicate: (id: string) => api<{ id: string; count: number }>(`${base}/pages/${apiPathSegment(id)}/duplicate`, "POST", {}),
-    access: (target: SharingTarget) => api<AccessSummary>(`${base}/${target.kind === "page" ? "pages" : "spaces"}/${apiPathSegment(target.id)}/grants`),
-    saveAccess: (target: SharingTarget, body: { inherits: boolean; grants: Grant[]; confirmSelfLockout: boolean }) => api<{ ok: true }>(`${base}/${target.kind === "page" ? "pages" : "spaces"}/${apiPathSegment(target.id)}/grants`, "PUT", body),
-    moveImpact: (id: string, body: { parentId: string | null; spaceId: string | null }) => api<{ changed: boolean; token: string }>(`${base}/pages/${apiPathSegment(id)}/move-impact`, "POST", body),
-    move: (id: string, body: { parentId: string | null; spaceId?: string | null; beforeId?: string; accessAcknowledgement?: string }) => api<{ ok: true }>(`${base}/pages/${apiPathSegment(id)}/move`, "POST", body),
+    access: (id: string) => api<AccessSummary>(`${base}/pages/${apiPathSegment(id)}/grants`),
+    saveAccess: (id: string, body: { inherits: boolean; grants: Grant[]; confirmSelfLockout: boolean }) => api<{ ok: true }>(`${base}/pages/${apiPathSegment(id)}/grants`, "PUT", body),
+    moveImpact: (id: string, body: { parentId: string | null }) => api<{ changed: boolean; token: string }>(`${base}/pages/${apiPathSegment(id)}/move-impact`, "POST", body),
+    move: (id: string, body: { parentId: string | null; beforeId?: string; accessAcknowledgement?: string }) => api<{ ok: true }>(`${base}/pages/${apiPathSegment(id)}/move`, "POST", body),
     discard: (id: string) => api<{ gone: boolean }>(`${base}/pages/${apiPathSegment(id)}`, "DELETE", {}),
     archive: (id: string) => api<{ ok: true }>(`${base}/pages/${apiPathSegment(id)}/archive`, "POST", {}),
     restore: (id: string) => api<{ id: string }>(`${base}/pages/${apiPathSegment(id)}/restore`, "POST", {}),
@@ -98,7 +99,7 @@ export type PagesApi = ReturnType<typeof pagesApi>;
 export type Grant = { principalType: "user" | "group"; principalId: string; role: PageRole; name?: string };
 export type AccessSummary = {
   workspaceRole?: "admin" | "editor" | "viewer";
-  inherits: boolean; role: PageRole | null; canManage: boolean; grants: Grant[]; workspaceAccess?: boolean;
+  inherits: boolean; role: PageRole | null; canManage: boolean; grants: Grant[];
   inherited?: { source: string; grants: Grant[]; entriesVisible: boolean; workspaceAccess: boolean };
 };
-export type SharingTarget = { kind: "page" | "space"; id: string; name: string };
+export type SharingTarget = { id: string; name: string };

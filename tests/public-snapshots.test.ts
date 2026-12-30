@@ -119,7 +119,7 @@ test("public snapshots expose only the immutable published page and become unava
   const anonymous = await app.handle(new Request(`${origin}/api/public/pages/${token}`));
   assert.equal(anonymous.status, 200);
   const response = await anonymous.json() as { page: Record<string, unknown> };
-  assert.deepEqual(Object.keys(response.page).sort(), ["content", "revision", "slug", "title"]);
+  assert.deepEqual(Object.keys(response.page).sort(), ["content", "icon", "revision", "slug", "title"]);
   assert.equal(response.page.title, "Published page");
   assert.equal(response.page.revision, 2);
   assert.deepEqual(response.page.content, sanitizeContent(publishedContent));

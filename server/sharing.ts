@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import type { Database, Transaction } from "./database.ts";
 import { companies, groupMembers, memberships, pageGrants, pages } from "./schema.ts";
-import type { PageRole } from "./permissions.ts";
+import { maxDepth, type PageRole } from "./permissions.ts";
 
 type Db = Database | Transaction;
 const rank = { viewer: 1, commenter: 2, editor: 3 };
@@ -26,7 +26,7 @@ export async function moveImpact(db: Db, companyId: string, pageId: string, targ
     let current = byId.get(id);
     if (member.role === "admin" && current && !current.archivedRootId) return "editor";
     const seen = new Set<string>();
-    while (current && !current.archivedRootId && !seen.has(current.id) && seen.size < 256) {
+    while (current && !current.archivedRootId && !seen.has(current.id) && seen.size < maxDepth) {
       seen.add(current.id);
       const parentId = moved && current.id === pageId ? target.parentId : current.parentId;
       const spaceId = moved && affected.has(current.id) ? target.spaceId : current.spaceId;

@@ -18,7 +18,7 @@ export function Problem({ children, retry }: { children: ReactNode; retry?: () =
 export type Tone = "info" | "success" | "warning" | "critical" | "neutral";
 export const Status = ({ tone, children }: { tone: Tone; children: ReactNode }) => <Badge variant="secondary" data-status-badge={tone}>{children}</Badge>;
 
-/** One choice out of a list that can be long: people, pages, spaces. Typing narrows it by name and by the line below the name. */
+/** One choice out of a list that can be long: people, pages. Typing narrows it by name and by the line below the name. */
 export type SearchOption = { value: string; label: string; note?: string; picture?: ReactNode };
 export function SearchSelect({ id, label, value, placeholder = "Choose…", noun, options, disabled, className = "", onChange }: {
   id?: string; label: string; value: string; placeholder?: string; noun: string; options: readonly SearchOption[]; disabled?: boolean; className?: string; onChange: (value: string) => void;

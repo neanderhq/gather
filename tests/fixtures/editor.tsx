@@ -12,7 +12,7 @@ import "../../src/house/standard.css";
 const params = new URLSearchParams(location.search);
 const companyId = params.get("company")!, pageId = params.get("page")!, userId = params.get("user")!;
 const api = pagesApi(companyId), collab = collabApi(companyId);
-const events: PageEvents = { onOpen() {}, onShare() {}, onAction() {}, onUnsaved() {}, onTitle() {}, onCrumbs() {}, onChanged() {} };
+const events: PageEvents = { onOpen() {}, onShare() {}, onAction() {}, onUnsaved() {}, onTitle() {}, onIcon() {}, onCrumbs() {}, onChanged() {} };
 function Fixture() {
   const [slot, setSlot] = useState<HTMLElement | null>(null);
   return <div data-app-main=""><header data-ui="shell-header"><div ref={setSlot} data-page-actions=""/></header><main data-app-content=""><PageView api={api} collab={collab} members={[]} userId={userId} isAdmin={params.get("admin") === "1"} pageId={pageId} slot={slot} events={events}/></main></div>;

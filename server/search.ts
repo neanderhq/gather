@@ -1,6 +1,6 @@
 import { and, asc, desc, eq, gte, ilike, inArray, isNull, lte, or, sql, type SQL } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
-import { auditEvents, pageTags, pages, spaces } from "./schema.ts";
+import { auditEvents, pageTags, pages } from "./schema.ts";
 import { bodyOf, fail, json } from "./http.ts";
 import { visibleRoles } from "./permissions.ts";
 import { blockTexts } from "./anchors.ts";
@@ -85,9 +85,9 @@ function dateParam(value: string | null, key: string) {
   return Number.isNaN(date.getTime()) ? fail(400, `${key} must be a date.`) : date;
 }
 
-// GET search?q=&ownerId=&spaceId=(id|company)&tag=&updatedAfter=&updatedBefore=&limit=&offset=
+// GET search?q=&ownerId=&tag=&updatedAfter=&updatedBefore=&limit=&offset=
 // Every word has to be in the title or the text, in any order. Pages with all words in the title come first, then the most
-// recently updated. ownerId, spaceId and tag take several values, separated by commas.
+// recently updated. ownerId and tag take several values, separated by commas.
 export async function searchRoute({ db, request, companyId, userId }: RouteContext) {
   const params = new URL(request.url).searchParams;
   const q = (params.get("q") ?? "").replace(/\s+/g, " ").trim();
@@ -104,23 +104,21 @@ export async function searchRoute({ db, request, companyId, userId }: RouteConte
   const list = (key: string) => (params.get(key) ?? "").split(",").map(value => value.trim().slice(0, 64)).filter(Boolean).slice(0, 50);
   const filters: (SQL | undefined)[] = [eq(pages.companyId, companyId), isNull(pages.archivedAt), inArray(pages.id, ids)];
   for (const word of words) filters.push(or(ilike(pages.title, word), ilike(pages.searchText, word)));
-  const owners = list("ownerId"), places = list("spaceId"), tags = list("tag").map(normalizeTag);
+  const owners = list("ownerId"), tags = list("tag").map(normalizeTag);
   if (owners.length) filters.push(inArray(pages.ownerId, owners));
-  if (places.length) filters.push(or(places.includes("company") ? isNull(pages.spaceId) : undefined, inArray(pages.spaceId, places)));
   if (tags.length) filters.push(inArray(pages.id, db.select({ id: pageTags.pageId }).from(pageTags).where(and(eq(pageTags.companyId, companyId), inArray(pageTags.tag, tags)))));
   if (after) filters.push(gte(pages.updatedAt, after));
   if (before) filters.push(lte(pages.updatedAt, before));
   const where = and(...filters);
   const [{ total }] = await db.select({ total: sql<number>`count(*)::int` }).from(pages).where(where);
-  const rows = await db.select({ id: pages.id, title: pages.title, slug: pages.slug, spaceId: pages.spaceId, spaceName: spaces.name, ownerId: pages.ownerId,
-    updatedAt: pages.updatedAt, searchText: pages.searchText }).from(pages)
-    .leftJoin(spaces, and(eq(spaces.companyId, pages.companyId), eq(spaces.id, pages.spaceId))).where(where)
+  const rows = await db.select({ id: pages.id, title: pages.title, icon: pages.icon, slug: pages.slug, ownerId: pages.ownerId,
+    updatedAt: pages.updatedAt, searchText: pages.searchText }).from(pages).where(where)
     .orderBy(...(words.length ? [desc(and(...words.map(word => ilike(pages.title, word)))!)] : []), desc(pages.updatedAt), asc(pages.id)).limit(limit).offset(offset);
   const names = await memberNames(db, companyId);
   const tagRows = rows.length ? await db.select({ pageId: pageTags.pageId, tag: pageTags.tag }).from(pageTags)
     .where(and(eq(pageTags.companyId, companyId), inArray(pageTags.pageId, rows.map(row => row.id)))).orderBy(asc(pageTags.tag)) : [];
   return json({
-    results: rows.map(row => ({ id: row.id, title: row.title, slug: row.slug, spaceId: row.spaceId, spaceName: row.spaceId ? row.spaceName : null,
+    results: rows.map(row => ({ id: row.id, title: row.title, icon: row.icon, slug: row.slug,
       ownerId: row.ownerId, ownerName: names.get(row.ownerId) ?? "Former member", updatedAt: row.updatedAt,
       tags: tagRows.filter(tag => tag.pageId === row.id).map(tag => tag.tag), snippet: snippetOf(row.searchText ?? "", q) })),
     total, limit, offset,

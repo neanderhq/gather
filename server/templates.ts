@@ -19,11 +19,11 @@ const table = (rows: string[][]): Block => ({
   })) },
 });
 
-export type Template = { id: string; name: string; description: string; title: string; content: Block[] };
+export type Template = { id: string; name: string; description: string; title: string; icon: string; content: Block[] };
 
 export const templates: Template[] = [
   {
-    id: "handbook", name: "Handbook", description: "Team overview, ways of working and key contacts.", title: "Team handbook",
+    id: "handbook", name: "Handbook", description: "Team overview, ways of working and key contacts.", title: "Team handbook", icon: "📘",
     content: [
       heading("About the team", 1), paragraph("What we do and who we serve."),
       heading("Ways of working"), bullet("How we plan and prioritise"), bullet("Where we communicate"), bullet("Working hours and availability"),
@@ -33,7 +33,7 @@ export const templates: Template[] = [
     ],
   },
   {
-    id: "sop", name: "SOP", description: "A standard operating procedure with steps, checks and an owner.", title: "Standard operating procedure",
+    id: "sop", name: "SOP", description: "A standard operating procedure with steps, checks and an owner.", title: "Standard operating procedure", icon: "icon:checklist:blue",
     content: [
       heading("Purpose", 1), paragraph("Why this procedure exists and what it achieves."),
       heading("Scope"), paragraph("When this procedure applies, and when it does not."),
@@ -44,7 +44,7 @@ export const templates: Template[] = [
     ],
   },
   {
-    id: "meeting-notes", name: "Meeting notes", description: "Agenda, notes, decisions and action items.", title: "Meeting notes",
+    id: "meeting-notes", name: "Meeting notes", description: "Agenda, notes, decisions and action items.", title: "Meeting notes", icon: "📝",
     content: [
       heading("Details", 1), table([["Date", "Attendees", "Facilitator"], ["", "", ""]]),
       heading("Agenda"), numbered("Topic one"), numbered("Topic two"),
@@ -60,5 +60,5 @@ export const templateContent = (template: Template) => sanitizeContent(template.
 
 // GET templates — available to every active member.
 export function templatesRoute() {
-  return json({ templates: templates.map(({ id, name, description, title, content }) => ({ id, name, description, title, content })) });
+  return json({ templates: templates.map(({ id, name, description, title, icon, content }) => ({ id, name, description, title, icon, content })) });
 }

@@ -1,7 +1,7 @@
 # Scope and limits
 
 Gather implements a team wiki, not the full Notion product. It includes rich
-pages and tables, a page tree, team spaces, role/grant-based access, discussions
+pages and tables, a page tree, page icons, role/grant-based access, discussions
 and mentions, private attachments, revision history, review reminders, search,
 Markdown exchange, archive/restore and explicit public snapshots.
 

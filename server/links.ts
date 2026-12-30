@@ -86,7 +86,7 @@ export async function rebuildLinks(db: Database, origin: string) {
 export async function backlinksRoute({ db, companyId, userId }: RouteContext, pageId: string) {
   await pageAccess(db, companyId, userId, pageId, "viewer");
   const roles = await visibleRoles(db, companyId, userId);
-  const rows = await db.select({ id: pages.id, title: pages.title, slug: pages.slug, spaceId: pages.spaceId }).from(pageLinks)
+  const rows = await db.select({ id: pages.id, title: pages.title, icon: pages.icon, slug: pages.slug }).from(pageLinks)
     .innerJoin(pages, and(eq(pages.companyId, pageLinks.companyId), eq(pages.id, pageLinks.sourceId)))
     .where(and(eq(pageLinks.companyId, companyId), eq(pageLinks.targetId, pageId), isNull(pages.archivedAt))).orderBy(asc(pages.title));
   return json({ pages: rows.filter(row => roles.has(row.id)) });
