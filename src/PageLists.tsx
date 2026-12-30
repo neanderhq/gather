@@ -1,20 +1,21 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import { Archive, Bell, ClipboardCheck, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import type { Workspace } from "./api";
 import { tagsChanged, type CollabApi, type Notification, type ReviewDuePage, type SearchResult } from "./collabApi";
-import type { ArchivedPage, PageLink, PagesApi, TreePage } from "./pagesApi";
+import type { ArchivedPage, PageCard, PageLink, PagesApi, TreePage } from "./pagesApi";
 import type { NotificationFeed } from "./notificationFeed";
 import { pathOf } from "./PageDialogs";
 import { PageIcon } from "./page-icon";
-import { canReviewPage } from "./pageActions";
+import { canReviewPage, type TreeAction } from "./pageActions";
+import { PageMenu, top } from "./PageTree";
 import { ListSearch, matches, MoreMenu, Pager, Problem, SearchSelect, TableFrame } from "./controls";
 import { DatePicker } from "./house/date-picker";
 import { InitialsAvatar } from "./house/initials-avatar";
 import { MultiSelect } from "./house/multi-select";
-import { PageHeading, PanelHeading } from "./house/app-shell";
+import { PageHeading } from "./house/app-shell";
 import { Link, pagePath, useNav } from "./nav";
 import { day, dayTime, EmptyState, errorMessage, LoadingRows, pageTitle, pickedDay, tapSmall } from "./shell";
 import { toast } from "./toast";
@@ -33,16 +34,56 @@ export const count = (number: number, one: string, many = `${one}s`) => `${numbe
 export const Person = ({ id, name }: { id?: string | null; name: string }) => <span className="inline-flex items-center gap-2 whitespace-nowrap"><InitialsAvatar id={id} name={name} size="small"/>{name}</span>;
 const PageName = ({ page }: { page: { id: string; title: string; icon: string | null } }) => <span data-page-name=""><PageIcon icon={page.icon}/><Link to={pagePath(page.id)} className={nameLink}>{pageTitle(page.title)}</Link></span>;
 
-export function HomeView({ recent, pages, loading, actions, empty }: { recent: PageLink[]; pages: TreePage[]; loading: boolean; actions: ReactNode; empty: ReactNode }) {
-  const updated = useMemo(() => [...pages].sort((left, right) => Date.parse(right.updatedAt) - Date.parse(left.updatedAt)).slice(0, 8), [pages]), byId = useMemo(() => new Map(pages.map(page => [page.id, page])), [pages]);
-  const list = (title: string, rows: { id: string; title: string; icon: string | null; updatedAt?: string }[]) => rows.length > 0 && <section data-panel="" aria-label={title}>
-    <PanelHeading title={title}/>
-    <ul data-page-rows="">{rows.map(page => <li key={page.id}><Link to={pagePath(page.id)}><PageIcon icon={page.icon}/><span>{pageTitle(page.title)}</span><small>{page.updatedAt ? day(page.updatedAt) : pathOf(page.id, byId)}</small></Link></li>)}</ul>
+/** Today and yesterday in words with the time, so pages without a name can be told apart. */
+export function when(value: string, now = new Date()) {
+  const at = new Date(value), midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate()), days = Math.round((midnight.getTime() - new Date(at.getFullYear(), at.getMonth(), at.getDate()).getTime()) / 86_400_000);
+  return days === 0 || days === 1 ? `${days ? "Yesterday" : "Today"}, ${at.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}` : day(at);
+}
+
+const gap = 16, narrowest = 184;
+/** One row of cards of the same size. What doesn't fit opens below it; on a phone the row is swiped. */
+function CardRow({ title, count: total, children }: { title: string; count: number; children: (shown: number) => ReactNode }) {
+  const list = useRef<HTMLUListElement>(null), [columns, setColumns] = useState(4), [phone, setPhone] = useState(false), [all, setAll] = useState(false);
+  useLayoutEffect(() => {
+    const measure = () => {
+      const width = list.current?.parentElement?.clientWidth ?? 0;
+      setPhone(window.innerWidth < 768); setColumns(Math.max(1, Math.min(width > 1400 ? 6 : 5, Math.floor((width + gap) / (narrowest + gap)))));
+    };
+    measure();
+    const watch = new ResizeObserver(measure); watch.observe(list.current!.parentElement!);
+    return () => watch.disconnect();
+  }, []);
+  const row = phone ? 8 : columns;
+  return <section aria-label={title} data-card-section="">
+    <div data-card-head=""><h2>{title}</h2>{total > row && <Button variant="ghost" size="sm" className={tapSmall} aria-expanded={all} aria-label={`${all ? "Show fewer" : "Show all"}: ${title}`} onClick={() => { setAll(!all); list.current?.scrollTo({ left: 0 }); }}>{all ? "Show fewer" : "Show all"}</Button>}</div>
+    <ul ref={list} data-cards={phone && !all ? "swipe" : "grid"} style={{ "--columns": columns } as CSSProperties}>{children(all ? total : row)}</ul>
   </section>;
+}
+
+export function HomeView({ api, recent, pages, children: below, loading, actions, empty, onAction }: { api: PagesApi; recent: PageLink[]; pages: TreePage[]; children: Map<string, TreePage[]>; loading: boolean; actions: ReactNode; empty: ReactNode; onAction: (action: TreeAction, page: TreePage, at?: HTMLElement | null) => void }) {
+  const [cards, setCards] = useState(() => lastRows.get(api.home) as { visited: PageCard[]; updated: PageCard[] } | undefined), [error, setError] = useState(""), [attempt, setAttempt] = useState(0);
+  const byId = useMemo(() => new Map(pages.map(page => [page.id, page])), [pages]);
+  useEffect(() => {
+    if (loading) return;
+    let active = true;
+    api.home().then(value => { if (!active) return; lastRows.set(api.home, value); setCards(value); setError(""); }).catch(failure => { if (active) setError(errorMessage(failure)); });
+    return () => { active = false; };
+  }, [api, pages, recent, loading, attempt]);
+  // The names come from the side panel, so both change together, and a page that is gone there is gone here.
+  const known = (rows: PageCard[]) => rows.filter(row => byId.has(row.id));
+  const section = (title: string, rows: PageCard[], foot: (row: PageCard) => ReactNode) => rows.length > 0 && <CardRow title={title} count={rows.length}>{shown => rows.slice(0, shown).map(row => {
+    const page = byId.get(row.id)!, name = pageTitle(page.title), above = page.parentId ? byId.get(page.parentId) : undefined;
+    return <li key={row.id} data-page-card=""><Link to={pagePath(row.id)} title={name}>
+      <PageIcon icon={page.icon}/><strong>{name}</strong>{above && <small>In {pageTitle(above.title)}</small>}{row.words && <p>{row.words}</p>}<span data-card-foot="">{foot(row)}</span>
+    </Link><PageMenu page={page} align="end" siblings={(below.get(page.parentId ?? top) ?? []).filter(item => !item.outside)} act={(action, at) => onAction(action, page, at)}/></li>;
+  })}</CardRow>;
+  const waiting = (title: string) => <CardRow title={title} count={0}>{shown => Array.from({ length: shown }, (_, index) => <li key={index} data-page-card="" data-waiting="" aria-hidden="true"><span data-loader="shimmer"/></li>)}</CardRow>;
   return <>
     <PageHeading title="Home">{pages.length > 0 && actions}</PageHeading>
-    {loading ? <div data-panel=""><LoadingRows label="Loading pages"/></div> : !pages.length ? <div data-panel="">{empty}</div>
-      : <div data-panels="">{list("Recently visited", recent.slice(0, 8))}{list("Recently updated", updated)}</div>}
+    {error && <Problem retry={() => setAttempt(value => value + 1)}>{error}</Problem>}
+    {!loading && !pages.length ? <div data-panel="">{empty}</div>
+      : loading || !cards ? !error && <div className="flex flex-col gap-8" role="status" aria-label="Loading pages">{(loading || recent.length > 0) && waiting("Recently visited")}{waiting("Recently updated")}</div>
+      : <div className="flex flex-col gap-8">{section("Recently visited", known(cards.visited), row => <time dateTime={row.visitedAt}>{when(row.visitedAt!)}</time>)}{section("Recently updated", known(cards.updated), row => <>{row.changedBy && <span>{row.changedBy}</span>}<time dateTime={row.updatedAt}>{when(row.updatedAt)}</time></>)}</div>}
   </>;
 }
 
@@ -179,8 +220,7 @@ export function ArchiveView({ api, version, onRestore }: { api: PagesApi; versio
   async function restore(page: ArchivedPage) { setBusy(page.id); if (await onRestore(page)) setRows(previous => previous?.filter(row => row.id !== page.id) ?? null); setBusy(""); }
   const shown = (rows ?? []).filter(page => matches(query, page.title || "Untitled")), filtered = !!query;
   return <>
-    <PageHeading title="Archive"/>
-    <div data-list-tools=""><ListSearch label="Search archived pages" placeholder="Search pages" value={query} onChange={value => { setQuery(value); setOffset(0); }}/></div>
+    <PageHeading title="Archive"><ListSearch label="Search archived pages" placeholder="Search pages" value={query} onChange={value => { setQuery(value); setOffset(0); }}/></PageHeading>
     {error && <Problem retry={() => setAttempt(value => value + 1)}>{error}</Problem>}
     <TableFrame label="Archived pages"><Table>
       <TableHeader><TableRow><TableHead data-list-count="" className={countHead}>{rows ? count(shown.length, "page") : "Pages"}</TableHead><TableHead>Archived</TableHead><TableHead className="text-right"><span className="sr-only">Actions</span></TableHead></TableRow></TableHeader>

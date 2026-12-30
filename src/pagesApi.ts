@@ -6,6 +6,8 @@ export type PageRole = "editor" | "commenter" | "viewer";
 export type Block = Record<string, unknown>;
 export type TreePage = { id: string; parentId: string | null; /** It is below a page this person can’t open. */ outside?: boolean; title: string; icon: string | null; slug: string; position: number; inherits: boolean; updatedAt: string; role: PageRole };
 export type PageLink = { id: string; title: string; icon: string | null; /** Only in the list of pages opened last. */ visitedAt?: string };
+/** A page on Home: its first words, and who changed it last when that is known. */
+export type PageCard = { id: string; title: string; icon: string | null; updatedAt: string; words: string; changedBy: string | null; visitedAt?: string };
 export type PageDetail = {
   id: string; title: string; icon: string | null; slug: string; parentId: string | null; ownerId: string;
   content: Block[]; revision: number; inherits: boolean; updatedAt: string; role: PageRole; favorite: boolean;
@@ -36,6 +38,7 @@ export function pagesApi(companyId: string) {
     tree: () => api<{ pages: TreePage[] }>(`${base}/pages`),
     favorites: () => api<{ pages: PageLink[] }>(`${base}/favorites`),
     recent: () => api<{ pages: PageLink[] }>(`${base}/recent`),
+    home: () => api<{ visited: PageCard[]; updated: PageCard[] }>(`${base}/home`),
     archived: () => api<{ pages: ArchivedPage[] }>(`${base}/pages/archived`),
     page(reference: string) {
       if (!reference) return Promise.reject(new ApiError("Page not found.", 404));
@@ -65,7 +68,7 @@ export function pagesApi(companyId: string) {
     setIcon: (id: string, icon: string | null) => api<{ ok: true; icon: string | null }>(`${base}/pages/${apiPathSegment(id)}`, "PATCH", { icon }),
     duplicate: (id: string) => api<{ id: string; count: number }>(`${base}/pages/${apiPathSegment(id)}/duplicate`, "POST", {}),
     access: (id: string) => api<AccessSummary>(`${base}/pages/${apiPathSegment(id)}/grants`),
-    saveAccess: (id: string, body: { inherits: boolean; grants: Grant[]; confirmSelfLockout: boolean }) => api<{ ok: true }>(`${base}/pages/${apiPathSegment(id)}/grants`, "PUT", body),
+    saveAccess: (id: string, body: { inherits: boolean; grants: Grant[]; confirmSelfLockout: boolean; /** The `sign` of what was on the screen. */ seen?: string }) => api<{ ok: true }>(`${base}/pages/${apiPathSegment(id)}/grants`, "PUT", body),
     moveImpact: (id: string, body: { parentId: string | null }) => api<{ changed: boolean; token: string }>(`${base}/pages/${apiPathSegment(id)}/move-impact`, "POST", body),
     move: (id: string, body: { parentId: string | null; beforeId?: string; accessAcknowledgement?: string }) => api<{ ok: true }>(`${base}/pages/${apiPathSegment(id)}/move`, "POST", body),
     discard: (id: string) => api<{ gone: boolean }>(`${base}/pages/${apiPathSegment(id)}`, "DELETE", {}),
@@ -99,7 +102,8 @@ export type PagesApi = ReturnType<typeof pagesApi>;
 export type Grant = { principalType: "user" | "group"; principalId: string; role: PageRole; name?: string };
 export type AccessSummary = {
   workspaceRole?: "admin" | "editor" | "viewer";
-  inherits: boolean; role: PageRole | null; canManage: boolean; grants: Grant[];
+  inherits: boolean; role: PageRole | null; canManage: boolean; grants: Grant[]; sign?: string;
   inherited?: { source: string; grants: Grant[]; entriesVisible: boolean; workspaceAccess: boolean };
 };
-export type SharingTarget = { id: string; name: string };
+/** `at` is what was pressed: the window opens there. */
+export type SharingTarget = { id: string; name: string; at?: HTMLElement | null };

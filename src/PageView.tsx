@@ -32,7 +32,7 @@ const message = (error: unknown) => error instanceof Error ? error.message
   : "The page could not be opened. Please try again.";
 type Crumb = { id: string; title: string; icon: string | null };
 type Loaded = { state: "loading" } | { state: "missing" } | { state: "error"; message: string } | { state: "ready"; page: PageDetail; breadcrumbs: Crumb[] };
-export type PageEvents = { onOpen: (id: string) => void; onShare: (id: string, name: string) => void; onAction: (kind: TreeAction, id: string) => void; onUnsaved: (unsaved: boolean) => void; onTitle: (id: string, title: string) => void; onIcon: (id: string, icon: string | null) => void; onCrumbs: (crumbs: Crumb[]) => void; onChanged: () => void };
+export type PageEvents = { onOpen: (id: string) => void; onShare: (id: string, name: string, at?: HTMLElement | null) => void; onAction: (kind: TreeAction, id: string) => void; onUnsaved: (unsaved: boolean) => void; onTitle: (id: string, title: string) => void; onIcon: (id: string, icon: string | null) => void; onCrumbs: (crumbs: Crumb[]) => void; onChanged: () => void };
 
 function EditorFallback() {
   return <LoadingRows rows={4} label="Opening the page"/>;
@@ -170,9 +170,10 @@ function PageDocument({ api, collab, members, userId, isAdmin, initialThreadId, 
     await saver.save();
     if (saver.unsaved) throw new Error("Save or resolve the page conflict before commenting on this text.");
   }
+  const shareButton = useRef<HTMLButtonElement>(null);
   async function share() {
     await saver.save();
-    if (!canEdit || !saver.unsaved) events.onShare(page.id, savedTitle || "Untitled");
+    if (!canEdit || !saver.unsaved) events.onShare(page.id, savedTitle || "Untitled", shareButton.current);
   }
   function startWriting() {
     const text = printRoot.current?.querySelector<HTMLElement>('.pw-editor[aria-label="Page content"] .bn-editor[contenteditable="true"]');
@@ -267,7 +268,7 @@ function PageDocument({ api, collab, members, userId, isAdmin, initialThreadId, 
     <span className={`pw-save pw-save-${canEdit ? saveState : "view"}`} role="status" aria-live="polite">{status}</span>
     {publicPage?.published && <button type="button" data-public-sign="" className={tapIcon} title="Everyone with the link can read this page" onClick={() => void openPublic()}><Globe aria-hidden="true"/><span>Public</span></button>}
     <Button variant="ghost" size="icon" className={`max-md:hidden ${tapIcon}`} aria-pressed={favorite} aria-label={starLabel} title={starLabel} onClick={() => void toggleFavorite()}><Star fill={favorite ? "currentColor" : "none"} aria-hidden="true"/></Button>
-    <Button variant="outline" className="max-md:hidden" disabled={!!conflict} onClick={() => void share()}>{canEdit ? "Share" : "Who can open it"}</Button>
+    <Button ref={shareButton} data-share="" variant="outline" className="max-md:hidden" disabled={!!conflict} onClick={() => void share()}>{canEdit ? "Share" : "Who can open it"}</Button>
     <DropdownMenu modal={false}>
       <DropdownMenuTrigger asChild><Button variant="ghost" size="icon" className={tapIcon} aria-label="Page actions"><Ellipsis aria-hidden="true"/></Button></DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-56">

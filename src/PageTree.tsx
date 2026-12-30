@@ -1,4 +1,4 @@
-import { useState, type CSSProperties } from "react";
+import { useRef, useState, type CSSProperties } from "react";
 import { ChevronRight, Ellipsis, Lock, Plus } from "lucide-react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import type { PageLink, TreePage } from "./pagesApi";
@@ -19,7 +19,7 @@ export function childrenMap(pages: TreePage[]) {
   return map;
 }
 
-type TreeProps = { children: Map<string, TreePage[]>; currentId: string | null; expanded: Set<string>; busy: boolean; close: () => void; onToggle: (key: string) => void; onAction: (action: TreeAction, page: TreePage) => void };
+type TreeProps = { children: Map<string, TreePage[]>; currentId: string | null; expanded: Set<string>; busy: boolean; close: () => void; onToggle: (key: string) => void; onAction: (action: TreeAction, page: TreePage, at?: HTMLElement | null) => void };
 const step = 25;
 const OnlySome = () => <span data-tree-lock="" title="Only some people can open this page"><Lock aria-hidden="true"/><span className="sr-only">, only some people can open it</span></span>;
 
@@ -31,10 +31,31 @@ function Pages({ pages, depth, props }: { pages: TreePage[]; depth: number; prop
   </ul>;
 }
 
+/** Everything one can do with a page, behind three dots: in the side panel and on the cards of Home. */
+export function PageMenu({ page, siblings, align = "start", act }: { page: TreePage; siblings: TreePage[]; align?: "start" | "end"; act: (action: TreeAction, at?: HTMLElement | null) => void }) {
+  const actions = visiblePageTreeActions(page.role), title = pageTitle(page.title), index = siblings.indexOf(page), button = useRef<HTMLButtonElement>(null);
+  return <DropdownMenu modal={false}>
+    <DropdownMenuTrigger asChild><button ref={button} type="button" data-page-menu="" aria-label={`More actions for ${title}`} title="More actions"><Ellipsis aria-hidden="true"/></button></DropdownMenuTrigger>
+    <DropdownMenuContent align={align}>
+      <DropdownMenuItem onSelect={() => act("open")}>Open</DropdownMenuItem>
+      <DropdownMenuItem onSelect={() => act("share", button.current)}>{actions.includes("rename") ? "Share" : "Who can open it"}</DropdownMenuItem>
+      {actions.includes("subpage") && <DropdownMenuItem onSelect={() => act("subpage")}>Add a subpage</DropdownMenuItem>}
+      {actions.includes("rename") && <DropdownMenuItem onSelect={() => act("rename")}>Rename</DropdownMenuItem>}
+      {actions.includes("duplicate") && <DropdownMenuItem onSelect={() => act("duplicate")}>Duplicate</DropdownMenuItem>}
+      {actions.includes("move") && <><DropdownMenuSeparator/>
+        <DropdownMenuItem onSelect={() => act("move")}>Move to…</DropdownMenuItem>
+        <DropdownMenuItem disabled={index <= 0} onSelect={() => act("up")}>Move up</DropdownMenuItem>
+        <DropdownMenuItem disabled={index < 0 || index === siblings.length - 1} onSelect={() => act("down")}>Move down</DropdownMenuItem>
+        <DropdownMenuSeparator/>
+        <DropdownMenuItem onSelect={() => act("archive")}>Archive</DropdownMenuItem></>}
+    </DropdownMenuContent>
+  </DropdownMenu>;
+}
+
 // Row buttons stay enabled while other work runs (a disabled button swallows clicks); the workspace ignores repeat creates itself.
 function PageItem({ page, siblings, depth, props }: { page: TreePage; siblings: TreePage[]; depth: number; props: TreeProps }) {
-  const kids = props.children.get(page.id) ?? [], open = props.expanded.has(page.id), actions = visiblePageTreeActions(page.role), title = pageTitle(page.title), index = siblings.indexOf(page);
-  const act = (action: TreeAction) => { if (action !== "up" && action !== "down" && action !== "duplicate") props.close(); props.onAction(action, page); };
+  const kids = props.children.get(page.id) ?? [], open = props.expanded.has(page.id), actions = visiblePageTreeActions(page.role), title = pageTitle(page.title);
+  const act = (action: TreeAction, at?: HTMLElement | null) => { if (action !== "up" && action !== "down" && action !== "duplicate") props.close(); props.onAction(action, page, at); };
   return <li>
     <div data-tree-row="" data-parent={kids.length ? "" : undefined} style={{ "--indent": `${depth * 14}px` } as CSSProperties}>
       <Link to={pagePath(page.id)} data-tree-link="" aria-current={props.currentId === page.id ? "page" : undefined} onClick={event => { if (!event.metaKey && !event.ctrlKey && !event.shiftKey) props.close(); }}><span title={title}>{title}</span>{!page.inherits && <OnlySome/>}</Link>
@@ -42,22 +63,7 @@ function PageItem({ page, siblings, depth, props }: { page: TreePage; siblings: 
       {kids.length > 0 && <button type="button" data-tree-toggle="" aria-expanded={open} aria-label={`${open ? "Collapse" : "Expand"} ${title}`} onClick={() => props.onToggle(page.id)}><ChevronRight aria-hidden="true"/></button>}
       <span data-tree-actions="">
         {actions.includes("subpage") && <button type="button" aria-label={`Add a subpage to ${title}`} title="Add a subpage" aria-busy={props.busy || undefined} onClick={() => act("subpage")}><Plus aria-hidden="true"/></button>}
-        <DropdownMenu modal={false}>
-          <DropdownMenuTrigger asChild><button type="button" aria-label={`More actions for ${title}`} title="More actions"><Ellipsis aria-hidden="true"/></button></DropdownMenuTrigger>
-          <DropdownMenuContent align="start">
-            <DropdownMenuItem onSelect={() => act("open")}>Open</DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => act("share")}>{actions.includes("rename") ? "Share" : "Who can open it"}</DropdownMenuItem>
-            {actions.includes("subpage") && <DropdownMenuItem onSelect={() => act("subpage")}>Add a subpage</DropdownMenuItem>}
-            {actions.includes("rename") && <DropdownMenuItem onSelect={() => act("rename")}>Rename</DropdownMenuItem>}
-            {actions.includes("duplicate") && <DropdownMenuItem onSelect={() => act("duplicate")}>Duplicate</DropdownMenuItem>}
-            {actions.includes("move") && <><DropdownMenuSeparator/>
-              <DropdownMenuItem onSelect={() => act("move")}>Move to…</DropdownMenuItem>
-              <DropdownMenuItem disabled={index <= 0} onSelect={() => act("up")}>Move up</DropdownMenuItem>
-              <DropdownMenuItem disabled={index < 0 || index === siblings.length - 1} onSelect={() => act("down")}>Move down</DropdownMenuItem>
-              <DropdownMenuSeparator/>
-              <DropdownMenuItem onSelect={() => act("archive")}>Archive</DropdownMenuItem></>}
-          </DropdownMenuContent>
-        </DropdownMenu>
+        <PageMenu page={page} siblings={siblings} act={act}/>
       </span>
     </div>
     {open && kids.length > 0 && <Pages pages={kids} depth={depth + 1} props={props}/>}

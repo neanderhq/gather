@@ -7,7 +7,7 @@ import { attachments, attachmentContents, auditEvents, commentThreads, groups, m
 import { bodyOf, fail, json } from "./http.ts";
 import { activeMember, canMove, canRestore, effectiveRole, maxDepth, spaceRole, visibleRoles, type PageRole } from "./permissions.ts";
 import { contentToMarkdown, markdownImportIcon, markdownImportTitle, markdownToContent, maxContentBytes, safeLink, safeMediaUrl, sanitizeContent, tableCellContent } from "./content.ts";
-import { activityRoute, recordActivity } from "./activity.ts";
+import { activityRoute, lastChanges, recordActivity } from "./activity.ts";
 import { commentRoute, preserveAnchors, refreshAnchors } from "./comments.ts";
 import { restoreRevision } from "./history.ts";
 import { affectedByGrantChange, notificationRoute, notify } from "./notifications.ts";
@@ -200,13 +200,14 @@ export function createPageRoutes(db: Database, uploadDir: string, mail: MailProv
   return async function route(request: Request, method: string, companyId: string, resource: string, userId: string): Promise<Response | null> {
     const parts = resource.split("/");
     const head = parts[0];
-    if (!["pages", "favorites", "recent", "attachments", "notifications", "search", "tags", "templates", "review-due"].includes(head)) return null;
+    if (!["pages", "favorites", "recent", "home", "attachments", "notifications", "search", "tags", "templates", "review-due"].includes(head)) return null;
     const [membership] = await db.select({ role: memberships.role }).from(memberships)
       .where(and(eq(memberships.companyId, companyId), eq(memberships.userId, userId), eq(memberships.status, "active")));
     if (!membership) return notFound(head === "attachments" ? "File" : "Page");
     const context: Context = { db, origin, uploadDir, databaseUploads, request, method, companyId, userId, admin: membership.role === "admin", parts, secret };
     if (head === "favorites") return favorites(context);
     if (head === "recent" && parts.length === 1 && method === "GET") return recent(context);
+    if (head === "home" && parts.length === 1 && method === "GET") return home(context);
     if (head === "attachments" && parts.length === 2 && method === "GET") return download(context);
     if (head === "notifications") return notificationRoute(context, mail, origin);
     if (head === "tags" && parts.length === 2 && (method === "PATCH" || method === "DELETE")) {
@@ -820,12 +821,15 @@ async function trash({ db, companyId, userId }: Context) {
 }
 
 // Page sharing: effective page editors only. `inherits: true` drops the page's own grants and follows its parent again.
+const accessSign = (inherits: boolean, grants: { principalType: string; principalId: string; role: string }[]) =>
+  createHash("sha256").update(JSON.stringify([inherits, grants.map(grant => [grant.principalType, grant.principalId, grant.role].join(" ")).sort()])).digest("hex").slice(0, 24);
 async function pageGrantRoute({ db, request, method, companyId, userId }: Context, pageId: string) {
   if (method === "GET") {
     const { page, role } = await pageFor(db, companyId, userId, pageId, "viewer");
     const canManage = role === "editor";
     const membership = await activeMember(db, companyId, userId);
-    return json({ inherits: page.inherits, role, workspaceRole: membership?.role, canManage, grants: canManage ? await describeGrants(db, companyId, eq(pageGrants.pageId, pageId)) : [], inherited: await inheritedAccess(db, companyId, userId, page, canManage) });
+    const own = canManage ? await describeGrants(db, companyId, eq(pageGrants.pageId, pageId)) : [];
+    return json({ inherits: page.inherits, role, workspaceRole: membership?.role, canManage, grants: own, ...canManage ? { sign: accessSign(page.inherits, own) } : {}, inherited: await inheritedAccess(db, companyId, userId, page, canManage) });
   }
   const body = await bodyOf(request);
   if (typeof body.inherits !== "boolean") fail(400, "inherits must be true or false.");
@@ -836,6 +840,11 @@ async function pageGrantRoute({ db, request, method, companyId, userId }: Contex
     const grants = body.inherits ? [] : await grantList(tx, companyId, body.grants, eq(pageGrants.pageId, pageId));
     const before = await tx.select({ principalType: pageGrants.principalType, principalId: pageGrants.principalId, role: pageGrants.role }).from(pageGrants)
       .where(and(eq(pageGrants.companyId, companyId), eq(pageGrants.pageId, pageId)));
+    // `seen` is what the person had in front of them. If somebody else saved in between, nobody's choice is overwritten unseen.
+    if (body.seen !== undefined) {
+      const [now] = await tx.select({ inherits: pages.inherits }).from(pages).where(and(eq(pages.companyId, companyId), eq(pages.id, pageId)));
+      if (body.seen !== accessSign(now.inherits, before)) fail(409, "Somebody else changed who can open this page in the meantime. Here is how it is now.");
+    }
     await tx.delete(pageGrants).where(and(eq(pageGrants.companyId, companyId), eq(pageGrants.pageId, pageId)));
     if (grants.length) await tx.insert(pageGrants).values(grants.map(grant => ({ id: randomUUID(), companyId, pageId, ...grant })));
     await tx.update(pages).set({ inherits: body.inherits as boolean }).where(and(eq(pages.companyId, companyId), eq(pages.id, pageId)));
@@ -943,4 +952,22 @@ async function download({ db, uploadDir, databaseUploads, companyId, userId, par
     "Content-Disposition": `${inline ? "inline" : "attachment"}; filename="${fallback}"; filename*=UTF-8''${encodeURIComponent(file.filename)}`,
     "Content-Length": String(data.length), "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'; sandbox",
   } });
+}
+
+// The cards of Home: the pages this person opened last, and those changed last, with their first words. Only pages the caller can view.
+const homeCards = 60, firstWords = 160;
+async function home({ db, companyId, userId }: Context) {
+  const roles = await visibleRoles(db, companyId, userId);
+  const visits = (await db.select({ id: pageVisits.pageId, visitedAt: pageVisits.visitedAt }).from(pageVisits)
+    .where(and(eq(pageVisits.companyId, companyId), eq(pageVisits.userId, userId))).orderBy(desc(pageVisits.visitedAt))).filter(row => roles.has(row.id)).slice(0, homeCards);
+  const changed = (await db.select({ id: pages.id }).from(pages).where(and(eq(pages.companyId, companyId), isNull(pages.archivedAt))).orderBy(desc(pages.updatedAt), asc(pages.id)))
+    .filter(row => roles.has(row.id)).slice(0, homeCards);
+  const ids = [...new Set([...visits, ...changed].map(row => row.id))];
+  if (!ids.length) return json({ visited: [], updated: [] });
+  const rows = await db.select({ id: pages.id, title: pages.title, icon: pages.icon, updatedAt: pages.updatedAt, words: sql<string | null>`left(${pages.searchText}, 600)`,
+    content: sql<unknown[] | null>`case when ${pages.searchText} is null then ${pages.content} end` }).from(pages)
+    .where(and(eq(pages.companyId, companyId), isNull(pages.archivedAt), inArray(pages.id, ids)));
+  const people = await lastChanges(db, companyId, rows);
+  const cards = new Map(rows.map(({ words, content, ...row }) => [row.id, { ...row, words: [...(words ?? searchTextOf(content)).replace(/\s+/g, " ").trim()].slice(0, firstWords).join(""), changedBy: people.get(row.id) ?? null }]));
+  return json({ visited: visits.flatMap(row => cards.has(row.id) ? [{ ...cards.get(row.id)!, visitedAt: row.visitedAt }] : []), updated: changed.flatMap(row => cards.get(row.id) ?? []) });
 }

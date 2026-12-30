@@ -8,7 +8,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { transformWithOxc } from "vite";
 import postcss from "postcss";
-import { availablePrincipals, emptyGrantMessage, moveNeedsReview, sharingPrincipals } from "../src/sharingModel.ts";
+import { accessChanged, availablePrincipals, emptyGrantMessage, inheritLabel, moveNeedsReview, sharingPrincipals } from "../src/sharingModel.ts";
 
 test("sharing UI offers active users and groups without duplicating selected entries", () => {
   const principals = sharingPrincipals([
@@ -41,8 +41,7 @@ test("sharing UI labels workspace admins separately from editable grant roles", 
 
 test("permissions layout overrides workspace sizing and keeps actions outside its scrolling body", () => {
   const panel = readFileSync(new URL("../src/PermissionsPanel.tsx", import.meta.url), "utf8");
-  assert.match(panel, /<DialogHeader>[\s\S]*?<div className="pw-permissions-body">/);
-  assert.match(panel, /<\/div>\s*<DialogFooter>/);
+  assert.match(panel, /<div className="pw-permissions-body">[\s\S]*?<\/div>\s*\{error &&[\s\S]*?\{dirty && <div className="pw-permissions-foot">/, "a problem and the buttons stand below the part that scrolls");
   assert.match(panel, /pw-permission-select/);
   const styles = postcss.parse(readFileSync(new URL("../src/pages.css", import.meta.url), "utf8"));
   const declarations = (selector: string) => {
@@ -50,25 +49,32 @@ test("permissions layout overrides workspace sizing and keeps actions outside it
     styles.walkRules(selector, rule => { rule.walkDecls(declaration => { values[declaration.prop] = declaration.value; }); });
     return values;
   };
-  const dialog = declarations('.pw-permissions[data-slot="dialog-content"]');
-  assert.equal(dialog.display, "flex");
-  assert.equal(dialog["flex-direction"], "column");
-  assert.equal(dialog["min-height"], "0");
-  assert.equal(dialog["min-width"], "0");
-  assert.equal(dialog.width, "calc(100vw - 2rem)");
-  assert.equal(dialog["max-height"], "calc(100dvh - 2rem)");
+  const both = declarations('.pw-permissions:is([data-slot="popover-content"], [data-slot="dialog-content"])');
+  assert.equal(both.display, "flex");
+  assert.equal(both["flex-direction"], "column");
+  assert.equal(both["min-height"], "0");
+  assert.equal(both["min-width"], "0");
+  const window = declarations('.pw-permissions[data-slot="popover-content"]');
+  assert.equal(window["max-width"], "calc(100vw - 24px)");
+  assert.equal(window["max-height"], "var(--radix-popover-content-available-height)");
   assert.equal(declarations(".pw-permissions-body")["overflow-y"], "auto");
   assert.equal(declarations(".pw-permissions-body")["min-height"], "0");
-  assert.equal(declarations(".pw-permission-list li > span")["overflow-wrap"], "anywhere");
+  assert.equal(declarations(".pw-permission-list li > span:not([data-avatar])")["overflow-wrap"], "anywhere");
   assert.equal(declarations('.pw-permission-select[data-slot="select-content"]')["min-height"], "0");
-  let mobileRules = 0;
-  styles.walkAtRules("media", rule => {
-    if (rule.params !== "(max-width: 480px)") return;
-    mobileRules += 1;
-    assert.match(rule.toString(), /grid-template-columns: minmax\(0, 1fr\)/);
-    assert.match(rule.toString(), /flex-direction: column/);
-  });
-  assert.equal(mobileRules, 1);
+  const sheet = declarations('body .pw-permissions[data-slot="dialog-content"]');
+  assert.equal(sheet.width, "100vw");
+  assert.equal(sheet.bottom, "0");
+});
+
+test("sharing UI knows whether something changed and names what a page follows", () => {
+  const ana = { principalType: "user" as const, principalId: "ana", role: "viewer" as const }, team = { principalType: "group" as const, principalId: "team", role: "editor" as const };
+  assert.equal(accessChanged({ inherits: true, grants: [] }, true, []), false);
+  assert.equal(accessChanged({ inherits: true, grants: [] }, false, []), true);
+  assert.equal(accessChanged({ inherits: false, grants: [ana, team] }, false, [team, ana]), false, "the order doesn't matter");
+  assert.equal(accessChanged({ inherits: false, grants: [ana] }, false, [{ ...ana, role: "editor" }]), true);
+  const summary = { inherits: true, role: "editor" as const, canManage: true, grants: [], inherited: { source: "Workspace", grants: [], entriesVisible: true, workspaceAccess: true } };
+  assert.equal(inheritLabel(summary, null), "Everyone in the workspace");
+  assert.equal(inheritLabel(summary, "“Handbook”"), "Same as “Handbook”");
 });
 
 async function loadPermissionDetails() {
@@ -91,9 +97,9 @@ test("rendered permission details distinguish inheritance and overrides", async 
   const html = renderToStaticMarkup(createElement(Details, { summary, inherits: true, label: () => "Team group" }));
   const admin = renderToStaticMarkup(createElement(Details, { summary: { ...summary, workspaceRole: "admin" }, inherits: false, label: () => "Team group" }));
   assert.match(admin, /You <strong>can edit<\/strong>, because admins can always open and edit everything/);
-  assert.match(html, /aria-label="Who can open it"/); assert.match(html, /Everyone who can open “Team handbook”/); assert.match(html, /Team group/); assert.match(html, /can comment/);
+  assert.match(html, /aria-label="Who can open it"/); assert.match(html, /Team group/); assert.match(html, /can comment/);
   const explicit = renderToStaticMarkup(createElement(Details, { summary, inherits: false, label: () => "Team group" }));
-  assert.match(explicit, /Only the people and groups chosen here/); assert.doesNotMatch(explicit, /Team handbook/);
+  assert.doesNotMatch(explicit, /Team handbook|Team group/);
   const readOnly = renderToStaticMarkup(createElement(Details, { summary: { ...summary, canManage: false, role: "viewer" }, inherits: true, label: () => "Secret principal" }));
-  assert.match(readOnly, /Only people who can edit may change/); assert.doesNotMatch(readOnly, /Secret principal/);
+  assert.match(readOnly, /Everyone who can open “Team handbook”/); assert.match(readOnly, /You can’t see who that is/); assert.match(readOnly, /Only people who can edit may change/); assert.doesNotMatch(readOnly, /Secret principal/);
 });

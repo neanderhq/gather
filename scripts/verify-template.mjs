@@ -179,7 +179,7 @@ async function main() {
       const context=await request.newContext({baseURL:origin,ignoreHTTPSErrors:true,extraHTTPHeaders:{origin}});contexts.push(context);return context;
     }
     const hashes=(await db.query("SELECT id,user_id,password FROM auth_accounts WHERE user_id=ANY($1::text[]) ORDER BY id",[demo.users.map(person=>person.id)])).rows;
-    assert.equal((await db.query("SELECT count(*)::int AS count FROM pages")).rows[0].count,7);
+    assert.equal((await db.query("SELECT count(*)::int AS count FROM pages")).rows[0].count,9);
     await seed();assert.deepEqual((await db.query("SELECT id,user_id,password FROM auth_accounts WHERE user_id=ANY($1::text[]) ORDER BY id",[demo.users.map(person=>person.id)])).rows,hashes);
     const roles=new Map();
     for(const person of demo.users) {

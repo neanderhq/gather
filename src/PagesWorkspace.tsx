@@ -28,6 +28,8 @@ import { readIcon } from "../server/page-icon.ts";
 import { PageIcon } from "./page-icon";
 import "./pages.css";
 
+/** The page a subpage is in, in quotes, or in general words when this person can’t open it. */
+const aboveOf = (page: TreePage | undefined, byId: Map<string, TreePage>) => page?.outside ? "the page above it" : page?.parentId ? `“${pageTitle(byId.get(page.parentId)?.title)}”` : null;
 type Lists = { pages: TreePage[]; favorites: PageLink[]; recent: PageLink[] };
 type Open = { kind: "rename" | "move" | "archive"; page: TreePage } | { kind: "import" } | { kind: "template" } | null;
 export type Crumb = { id: string; title: string; icon: string | null };
@@ -167,11 +169,11 @@ export function PagesWorkspace({ identity, company, several, missing, menu, addr
     await reload();
     toast(`“${pageTitle(item.title)}” is in the archive.`, { action: { label: "Undo", run: () => void restore(item) } });
   }
-  function act(kind: TreeAction, item: TreePage) {
+  function act(kind: TreeAction, item: TreePage, at?: HTMLElement | null) {
     const siblings = (children.get(item.parentId ?? top) ?? []).filter(sibling => !sibling.outside), index = siblings.findIndex(sibling => sibling.id === item.id);
     const place = (beforeId?: string) => void run(async () => { await client.move(item.id, { parentId: item.parentId, beforeId }); await reload(); });
     if (kind === "open") open(item.id);
-    else if (kind === "share") share({ id: item.id, name: pageTitle(item.title) });
+    else if (kind === "share") share({ id: item.id, name: pageTitle(item.title), at });
     else if (kind === "subpage") void createPage({ parentId: item.id });
     else if (kind === "rename" || kind === "archive") setDialog({ kind, page: item });
     else if (kind === "move") { if (unsaved.current) toast("Your last changes are not saved yet. Save them first, then move the page.", { problem: true }); else setDialog({ kind, page: item }); }
@@ -183,7 +185,7 @@ export function PagesWorkspace({ identity, company, several, missing, menu, addr
   const latest = useRef({ go, open, act, lists }); latest.current = { go, open, act, lists };
   const events = useMemo(() => ({
     onOpen: (id: string) => id ? latest.current.open(id) : latest.current.go("/"),
-    onShare: (id: string, name: string) => share({ id, name }),
+    onShare: (id: string, name: string, at?: HTMLElement | null) => share({ id, name, at }),
     onAction: (kind: TreeAction, id: string) => { const item = latest.current.lists?.pages.find(entry => entry.id === id); if (item) latest.current.act(kind, item); },
     onUnsaved: (value: boolean) => { unsaved.current = value; },
     onTitle: (id: string, next: string) => {
@@ -233,14 +235,14 @@ export function PagesWorkspace({ identity, company, several, missing, menu, addr
                 : view === "search" ? <SearchView key={companyId} api={collaboration} members={workspace?.members ?? []} pages={lists?.pages ?? []} address={address}/>
                 : view === "inbox" ? <InboxView key={companyId} api={collaboration} feed={feed}/>
                 : view === "review-due" ? <ReviewDueView key={companyId} api={collaboration} pages={lists?.pages ?? []} userId={identity.user.id} role={company.role}/>
-                : <HomeView recent={lists?.recent ?? []} pages={lists?.pages ?? []} loading={!lists} actions={<CreateMenu label="New page" items={create}/>}
+                : <HomeView key={companyId} api={client} recent={lists?.recent ?? []} pages={lists?.pages ?? []} children={children} loading={!lists} onAction={act} actions={<CreateMenu label="New page" items={create}/>}
                   empty={<EmptyState icon={<FileText/>} title={canWrite ? "Write your first page" : "No pages to read yet"} action={canWrite && <div className="flex flex-wrap justify-center gap-2"><CreateMenu label="New page" items={create}/>{admin && alone && <Button variant="outline" onClick={() => go("/settings/members?invite=1")}>Invite people</Button>}</div>}>{admin && alone ? "Start with a handbook for everyone, then invite the people who should read it and write with you." : canWrite ? "Start with a handbook for everyone, or a main page for one team." : "Pages appear here as soon as somebody shares them with you."}</EmptyState>}/>}
             </div>}
         </PageEnter>}
     </AppShell>
     {page && linkSigns && <style>{linkSigns}</style>}
     {finding && <SearchDialog api={collaboration} pagesApi={client} pages={lists?.pages ?? []} recent={lists?.recent ?? []} close={() => setFinding(false)}/>}
-    {sharing && <PermissionsPanel key={`${companyId}:${sharing.id}`} api={client} target={sharing} members={workspace?.members ?? []} groups={workspace?.groups ?? []} onClose={() => setSharing(null)} onSaved={async () => { if (page) setVersion(value => value + 1); await Promise.all([reload(), loadWorkspace()]); }}/>}
+    {sharing && <PermissionsPanel key={`${companyId}:${sharing.id}`} api={client} target={sharing} above={aboveOf(byId.get(sharing.id), byId)} members={workspace?.members ?? []} groups={workspace?.groups ?? []} onClose={() => setSharing(null)} onSaved={async () => { if (page) setVersion(value => value + 1); await Promise.all([reload(), loadWorkspace()]); }}/>}
     {dialog?.kind === "template" && <TemplateChooser api={client} pages={lists?.pages ?? []} anywhere={canWrite} onClose={() => setDialog(null)} onCreated={id => { setDialog(null); quietly(); open(id); }}/>}
     {dialog?.kind === "import" && <ImportDialog api={client} pages={lists?.pages ?? []} close={() => setDialog(null)} onImported={async imported => { await reload(); toast(`${imported} ${imported === 1 ? "page was" : "pages were"} imported.`); }}/>}
     {dialog?.kind === "rename" && <NameDialog title="Rename page" label="Title" initial={dialog.page.title} placeholder="Untitled" min={0} max={200} close={() => setDialog(null)} run={async name => { await client.rename(dialog.page.id, name); openSaver(`${companyId}:${dialog.page.id}`)?.renamed(name); events.onTitle(dialog.page.id, name); await reload(); }}/>}

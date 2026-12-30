@@ -73,7 +73,7 @@ export function Settings(props: Props) {
     <div className="flex flex-col gap-6 min-[1101px]:flex-row min-[1101px]:gap-8">
       <nav ref={nav} aria-label="Settings" data-stick="" className="flex shrink-0 gap-1 max-[1100px]:static! max-[1100px]:m-0! max-[1100px]:w-full max-[1100px]:overflow-x-auto! min-[1101px]:w-[206px] min-[1101px]:flex-col">{group("You", personal)}{group("Workspace", allowed(admin).slice(personal.length))}</nav>
       <section aria-labelledby="section-heading" className="flex min-w-0 flex-1 flex-col gap-3"><PageEnter page={section}><div className="flex flex-col gap-3">
-        <h2 id="section-heading" className="text-lg font-semibold tracking-normal">{title}</h2>
+        {!(part && (section === "groups" || section === "tags")) && <SectionTitle>{title}</SectionTitle>}
         {section === "profile" ? <Profile {...props}/> : section === "password" ? <Password/> : section === "notifications" ? <Notifications {...props}/> : section === "appearance" ? <Appearance/>
           : section === "audit-log" ? <AuditLog companyId={companyId}/>
           : !part ? <div data-panel=""><LoadingRows label={`Loading ${title.toLowerCase()}`}/></div>
@@ -82,6 +82,11 @@ export function Settings(props: Props) {
     </div>
   </div>;
 }
+/** The title of a section. A search that stands alone is at its right end. */
+const SectionTitle = ({ children, tools }: { children: ReactNode; tools?: ReactNode }) => {
+  const heading = <h2 id="section-heading" className="text-lg font-semibold tracking-normal">{children}</h2>;
+  return tools ? <div data-title-tools="">{heading}<div data-title-end="">{tools}</div></div> : heading;
+};
 const SavedAtOnce = () => <p className="text-sm text-muted-foreground">Changes are saved as you make them.</p>;
 
 function Profile({ identity, companyId, refresh, reload }: Props) {
@@ -238,7 +243,7 @@ function Groups({ address, workspace, admin, change }: Part) {
   }
   const create = admin && <Button onClick={() => setDialog({ kind: "new" })}><Plus aria-hidden="true"/>New group</Button>;
   return <>
-    <div data-list-tools=""><ListSearch label="Search groups" placeholder="Search groups" value={query} onChange={list.setQuery}/>{create}</div>
+    <SectionTitle tools={<><ListSearch label="Search groups" placeholder="Search groups" value={query} onChange={list.setQuery}/>{create}</>}>Groups</SectionTitle>
     <TableFrame label="Groups"><Table>
       <TableHeader><TableRow><TableHead data-list-count="" className={countHead}>{count(shown.length, "group")}</TableHead><TableHead>Members</TableHead>{admin && <Actions/>}</TableRow></TableHeader>
       <TableBody>{shown.slice(offset, offset + 25).map(group => <TableRow key={group.id}>
@@ -263,7 +268,7 @@ function TagList({ address, companyId }: Part) {
   useEffect(() => { let active = true; setError(""); client.tags().then(value => { if (active) setRows(value.tags); }).catch(failure => { if (active) setError(errorMessage(failure)); }); return () => { active = false; }; }, [client, attempt]);
   const again = () => setAttempt(value => value + 1), shown = (rows ?? []).filter(row => matches(query, row.tag));
   return <>
-    <div data-list-tools=""><ListSearch label="Search tags" placeholder="Search tags" value={query} onChange={list.setQuery}/></div>
+    <SectionTitle tools={<ListSearch label="Search tags" placeholder="Search tags" value={query} onChange={list.setQuery}/>}>Tags</SectionTitle>
     {error && <Problem retry={again}>{error}</Problem>}
     <TableFrame label="Tags"><Table>
       <TableHeader><TableRow><TableHead data-list-count="" className={countHead}>{rows ? count(shown.length, "tag") : "Tags"}</TableHead><TableHead>Pages</TableHead><Actions/></TableRow></TableHeader>
