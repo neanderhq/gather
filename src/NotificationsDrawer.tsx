@@ -76,7 +76,7 @@ export function NotificationsDrawer({ api, feed, open, leave }: { api: CollabApi
               }}>{words}</Link> : <div data-news="">{words}</div>}
               {["failed", "unavailable", "rejected", "expired"].includes(item.emailStatus) && <p data-news-mail="">The email about this was not sent.{(item.emailStatus === "failed" || item.emailStatus === "unavailable") && <> <button type="button" disabled={busy} onClick={() => again(item)}>Send again</button></>}</p>}
             </div>
-            {!item.readAt && <button type="button" data-news-dot="" title="Mark as read" aria-label="Unread. Mark as read" disabled={busy} onClick={() => read(item)}><span data-unread-dot=""/></button>}
+            {!item.readAt && <button type="button" data-news-dot="" data-hint="Mark as read" aria-label="Unread. Mark as read" disabled={busy} onClick={() => read(item)}><span data-unread-dot=""/></button>}
           </li>;
         })}</ul>}
       </div>

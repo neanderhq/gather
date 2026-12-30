@@ -288,16 +288,16 @@ function PageDocument({ api, collab, members, userId, isAdmin, guest, initialThr
     : saveState === "pending" ? <>Not saved yet</>
     : <><LoaderCircle size={14} className="animate-spin" aria-hidden="true"/>Saving…</>;
   const starLabel = favorite ? "Remove from favorites" : "Add to favorites";
-  const panelButton = (kind: "comments" | "details", icon: ReactNode, className = "") => <Button data-panel-button={kind} variant="ghost" size="icon" className={`${tapIcon} ${className}`} aria-expanded={panel === kind} title={panelNames[kind]} aria-label={kind === "comments" && openComments ? `Comments, ${openComments} open` : panelNames[kind]} onClick={() => show(kind)}>{icon}{kind === "comments" && !!openComments && <span data-open-comments="" aria-hidden="true">{openComments > 99 ? "99+" : openComments}</span>}</Button>;
+  const panelButton = (kind: "comments" | "details", icon: ReactNode, className = "") => <Button data-panel-button={kind} variant="ghost" size="icon" className={`${tapIcon} ${className}`} aria-expanded={panel === kind} data-hint={kind === "comments" && openComments ? `Comments (${openComments})` : panelNames[kind]} aria-label={kind === "comments" && openComments ? `Comments, ${openComments} open` : panelNames[kind]} onClick={() => show(kind)}>{icon}{kind === "comments" && !!openComments && <span data-open-comments="" aria-hidden="true">{openComments > 99 ? "99+" : openComments}</span>}</Button>;
   const actions = <>
     <span className={`pw-save pw-save-${canEdit ? saveState : "view"}`} role="status" aria-live="polite">{status}</span>
     {publicPage?.published && <button type="button" data-public-sign="" className={tapIcon} title="Everyone with the link can read this page" onClick={() => void openPublic()}><Globe aria-hidden="true"/><span>Public</span></button>}
     {panelButton("comments", <MessageSquare aria-hidden="true"/>)}
     {panelButton("details", <CircleCheck aria-hidden="true"/>, "max-md:hidden")}
-    <Button variant="ghost" size="icon" className={`max-md:hidden ${tapIcon}`} aria-pressed={favorite} aria-label={starLabel} title={starLabel} onClick={() => void toggleFavorite()}><Star fill={favorite ? "currentColor" : "none"} aria-hidden="true"/></Button>
+    <Button variant="ghost" size="icon" className={`max-md:hidden ${tapIcon}`} aria-pressed={favorite} aria-label={starLabel} onClick={() => void toggleFavorite()}><Star fill={favorite ? "currentColor" : "none"} aria-hidden="true"/></Button>
     {!guest && <Button ref={shareButton} data-share="" variant="outline" className="max-md:hidden" disabled={!!conflict} onClick={() => void share()}>{canEdit ? "Share" : "Who can open it"}</Button>}
     <DropdownMenu modal={false}>
-      <DropdownMenuTrigger asChild><Button variant="ghost" size="icon" data-page-menu="" className={tapIcon} aria-label="Page actions"><Ellipsis aria-hidden="true"/></Button></DropdownMenuTrigger>
+      <DropdownMenuTrigger asChild><Button variant="ghost" size="icon" data-page-menu="" className={tapIcon} data-hint="More" aria-label="Page actions"><Ellipsis aria-hidden="true"/></Button></DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-56" onCloseAutoFocus={event => { if (focusPanel.current) event.preventDefault(); }}>
         <DropdownMenuItem className="md:hidden" onSelect={() => show("details")}><CircleCheck aria-hidden="true"/>Review</DropdownMenuItem>
         <DropdownMenuItem onSelect={() => show("history")}><History aria-hidden="true"/>History</DropdownMenuItem>
@@ -324,7 +324,7 @@ function PageDocument({ api, collab, members, userId, isAdmin, guest, initialThr
   return <>{slot && createPortal(actions, slot)}<div className={`pw-document-layout ${panel ? "pw-document-panel-open" : ""}`}><div className="pw-page" ref={printRoot}>
     <div className="pw-head">
     {canEdit ? <div className="pw-sign"><IconPicker icon={icon} userId={userId} onChoose={value => void changeIcon(value)}>{icon
-        ? <button type="button" data-page-sign="" aria-label="Change icon" title="Change icon"><PageIcon icon={icon}/></button>
+        ? <button type="button" data-page-sign="" data-hint="Change icon" aria-label="Change icon"><PageIcon icon={icon}/></button>
         : <button type="button" data-add-icon=""><Smile aria-hidden="true"/>Add icon</button>}</IconPicker></div>
       : icon && <div className="pw-sign"><span data-page-sign=""><PageIcon icon={icon}/></span></div>}
     {canEdit
@@ -393,7 +393,7 @@ function PagePanel({ kind, fixed, takeFocus, onClose, body, children }: { kind: 
     </DialogContent>
   </Dialog>;
   return <div className="pw-page-panel"><section ref={frame} tabIndex={-1} className="pw-side" data-panel="" aria-label={title}>
-    <div data-panel-head=""><h2 data-panel-title="">{title}</h2><Button variant="ghost" size="icon-sm" className={tapIcon} aria-label="Close panel" title="Close" onClick={onClose}><X aria-hidden="true"/></Button></div>{inside}
+    <div data-panel-head=""><h2 data-panel-title="">{title}</h2><Button variant="ghost" size="icon-sm" className={tapIcon} data-hint="Close" aria-label="Close panel" onClick={onClose}><X aria-hidden="true"/></Button></div>{inside}
   </section></div>;
 }
 function PageCollaborationPanel({ kind: tab, takeFocus, api, page, members, userId, isAdmin, guest, activeThreadId, canRestore, onClose, onRestored }: { kind: PanelKind | null; takeFocus: { current: boolean }; api: CollabApi; page: PageDetail; members: Member[]; userId: string; isAdmin: boolean; guest: boolean; activeThreadId: string | null; canRestore: boolean; onClose: () => void; onRestored: (result: { revision: number; content: Block[] }) => void }) {

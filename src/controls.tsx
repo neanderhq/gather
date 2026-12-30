@@ -90,7 +90,7 @@ export function MoreMenu({ name, items }: { name: string; items: MenuAction[] })
   const real = items.filter(item => !!item);
   if (!real.length) return null;
   return <DropdownMenu modal={false}>
-    <DropdownMenuTrigger asChild><Button type="button" variant="ghost" size="icon-sm" className={tapSmall} aria-label={`More actions for ${name}`}><Ellipsis aria-hidden="true"/></Button></DropdownMenuTrigger>
+    <DropdownMenuTrigger asChild><Button type="button" variant="ghost" size="icon-sm" className={tapSmall} data-hint="More" aria-label={`More actions for ${name}`}><Ellipsis aria-hidden="true"/></Button></DropdownMenuTrigger>
     <DropdownMenuContent align="end">{real.map(item => <DropdownMenuItem key={item.label} disabled={item.disabled} variant={item.destructive ? "destructive" : "default"} onSelect={item.run}>{item.label}</DropdownMenuItem>)}</DropdownMenuContent>
   </DropdownMenu>;
 }
