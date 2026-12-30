@@ -101,13 +101,18 @@ for (const replyInput of ["keyboard", "touch"]) test(`mobile tables and native c
       }
     }
     const page = await context.newPage();
-    const togglePanel = async () => {
-      const desktop = page.getByRole("button", { name: "Discussion & history", exact: true });
-      if (await desktop.isVisible()) await desktop.click();
-      else {
-        await page.getByRole("button", { name: "Page actions", exact: true }).click();
-        await page.getByRole("menuitem", { name: "Discussion & history", exact: true }).click();
-      }
+    const openComments = () => page.getByRole("button", { name: /^Comments/ }).click();
+    // On a phone a new comment stays in the text and the list opens on its own.
+    const seenInComments = async (words: string) => {
+      await openComments();
+      await page.getByRole("dialog", { name: "Comments" }).locator(".pw-thread").filter({ hasText: words }).waitFor();
+      await page.getByRole("button", { name: "Close", exact: true }).click();
+      await page.getByRole("dialog").waitFor({ state: "hidden" });
+    };
+    const openHistory = async () => {
+      if (await page.getByRole("dialog").isVisible()) await page.keyboard.press("Escape");
+      await page.getByRole("button", { name: "Page actions", exact: true }).click();
+      await page.getByRole("menuitem", { name: "History", exact: true }).click();
     };
     const discardDialogs: string[] = [];
     page.on("dialog", (dialog: { message(): string; dismiss(): Promise<void> }) => { discardDialogs.push(dialog.message()); void dialog.dismiss(); });
@@ -165,7 +170,7 @@ for (const replyInput of ["keyboard", "touch"]) test(`mobile tables and native c
     assert.match(await composer.innerText(), /@qa-reviewer@example\.test/);
     assert.equal((await request(`${base}/${pageId}/comments`)).threads.length, 0, "Enter selects the suggestion without submitting the comment");
     await composer.press("Enter");
-    await page.locator(".pw-thread").filter({ hasText: "@qa-reviewer@example.test" }).waitFor();
+    await seenInComments("@qa-reviewer@example.test");
     await page.locator(".bn-thread-mark").filter({ hasText: "policy" }).first().waitFor();
     const thread = (await request(`${base}/${pageId}/comments`)).threads.find((item: any) => item.kind === "inline");
     assert.ok(thread);
@@ -189,7 +194,7 @@ for (const replyInput of ["keyboard", "touch"]) test(`mobile tables and native c
     assert.match(await replyComposer.innerText(), /Reply @qa-reviewer@example\.test/);
     assert.equal((await request(`${base}/${pageId}/comments`)).threads.find((item: any) => item.id === thread.id).messages.length, 1, "Tab selects the reply suggestion without submitting");
     await replyComposer.press("Enter");
-    await page.locator(".pw-thread").filter({ hasText: "Reply @qa-reviewer@example.test" }).waitFor();
+    await seenInComments("Reply @qa-reviewer@example.test");
     const repliedThread = (await request(`${base}/${pageId}/comments`)).threads.find((item: any) => item.id === thread.id);
     assert.equal(repliedThread.messages[1].body, "Reply @qa-reviewer@example.test");
     assert.deepEqual(repliedThread.messages[1].mentions.map((mention: any) => mention.userId), [teammateIdentity.user.id]);
@@ -212,7 +217,7 @@ for (const replyInput of ["keyboard", "touch"]) test(`mobile tables and native c
     assert.deepEqual(discardDialogs, [], "tapping a suggestion must not trigger discard confirmation");
     assert.match(await touchComposer.innerText(), /Click @qa-reviewer@example\.test touch @qa-reviewer@example\.test/);
     await touchComposer.press("Enter");
-    await page.locator(".pw-thread").filter({ hasText: "Click @qa-reviewer@example.test touch @qa-reviewer@example.test" }).waitFor();
+    await seenInComments("Click @qa-reviewer@example.test touch @qa-reviewer@example.test");
     await page.setViewportSize(primaryViewport);
     const waitSaved = async (needle: string) => {
       await page.waitForFunction(async ({ path, needle }: { path: string; needle: string }) => {
@@ -233,10 +238,10 @@ for (const replyInput of ["keyboard", "touch"]) test(`mobile tables and native c
     await select("p updatedolicy");
     await page.keyboard.press("Backspace");
     await waitSaved("Read  and read policy again.");
-    await togglePanel();
+    await openComments();
     await page.getByText("Detached — text no longer appears on this page", { exact: true }).waitFor();
     assert.equal((await request(`${base}/${pageId}/comments`)).threads.find((item: any) => item.id === thread.id).anchorStatus, "detached");
-    await page.getByRole("tab", { name: "History", exact: true }).click();
+    await openHistory();
     await page.locator(".pw-panel-list li").filter({ hasText: `Revision ${edited}` }).getByRole("button", { name: "Preview", exact: true }).click();
     await page.getByRole("button", { name: "Restore this version", exact: true }).click();
     await page.locator('[aria-label="Page content"] .bn-thread-mark').filter({ hasText: "p updatedolicy" }).waitFor();
@@ -244,8 +249,10 @@ for (const replyInput of ["keyboard", "touch"]) test(`mobile tables and native c
     await page.locator('[aria-label="Page content"] .bn-thread-mark').filter({ hasText: "p updatedolicy" }).waitFor();
     assert.equal((await request(`${base}/${pageId}/comments`)).threads.find((item: any) => item.id === thread.id).anchorStatus, "attached");
     assert.ok((await request(`${base}/${pageId}`)).page.revision > edited);
-    await togglePanel();
+    await openComments();
     await page.setViewportSize({ width: 390, height: 844 });
+    // Beside the text it is a panel, now it is a drawer that slides in.
+    await page.getByRole("dialog", { name: "Comments" }).evaluate((drawer: Element) => Promise.all(drawer.getAnimations().map(animation => animation.finished)));
     const panelComposer = page.getByRole("textbox", { name: "Add a comment" });
     await panelComposer.fill("Page-level @qa");
     const panelSuggestion = page.getByRole("option", { name: /QA Reviewer qa-reviewer@example\.test/ });

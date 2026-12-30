@@ -122,7 +122,7 @@ const useDark = () => useSyncExternalStore(onTheme, () => document.documentEleme
 export default function PageEditor({ content, editable, label, onChange, comments, uploadFile, outline = false, takeEarly }: {
   content: Block[]; editable: boolean; label: string;
   onChange?: (document: Block[]) => void;
-  comments?: { api: CollabApi; pageId: string; userId: string; canComment: boolean; isAdmin: boolean; prepare: () => Promise<void>; onCreated: () => void };
+  comments?: { api: CollabApi; pageId: string; userId: string; canComment: boolean; isAdmin: boolean; prepare: () => Promise<void>; onCreated: () => void; onOpenCount?: (count: number) => void };
   uploadFile?: (file: File) => Promise<string>;
   outline?: boolean;
   /** What was typed before the editor was there, and whether the keyboard is still in it. */
@@ -169,6 +169,7 @@ export default function PageEditor({ content, editable, label, onChange, comment
   useEffect(() => {
     if (!store) return;
     let active = true;
+    const stop = store.subscribe(() => current.current.comments?.onOpenCount?.(store.rows.filter(thread => !thread.resolved).length));
     void store.reload().then(() => {
       if (!active) return;
       hydrating.current = true;
@@ -177,7 +178,7 @@ export default function PageEditor({ content, editable, label, onChange, comment
     }).catch(failure => { if (active) setError(failure instanceof Error ? failure.message : "Could not load comments."); });
     const refresh = () => { void store.reload().catch(failure => store.onError(failure)); };
     window.addEventListener(commentsChanged, refresh);
-    return () => { active = false; window.removeEventListener(commentsChanged, refresh); };
+    return () => { active = false; stop(); window.removeEventListener(commentsChanged, refresh); };
   }, [store, editor, attempt]);
   useEffect(() => {
     if (!ready || !editable) return;

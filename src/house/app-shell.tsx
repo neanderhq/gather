@@ -23,7 +23,7 @@ export type ShellProps = {
   /** Opens the app's own search, for apps that have one over all pages. It answers to Ctrl or Command K as well. */
   search?: () => void
   groups: { caption: string; items: Destination[] }[]
-  /** Added for the wiki, the only change in this file: the pages people wrote, below the groups. `close` puts the phone menu away. */
+  /** Added for the wiki; the only other change in this file is the span around the words of a breadcrumb, so a long title ends in "…": the pages people wrote, below the groups. `close` puts the phone menu away. */
   pages?: (close: () => void) => ReactNode
   /** Settings and other set-up pages. They stay at the bottom under "Manage". */
   manage?: Destination[]
@@ -234,8 +234,8 @@ export function AppShell(props: ShellProps) {
               <ol>{crumbs.map((crumb, index) => {
                 const last = index === crumbs.length - 1
                 return <li key={index}>{crumb.href && !last
-                  ? <Link href={crumb.href} onClick={follow(crumb.href, props.onNavigate)}>{crumb.icon}{crumb.label}</Link>
-                  : <span aria-current={last ? "page" : undefined}>{crumb.icon}{crumb.label}</span>}</li>
+                  ? <Link href={crumb.href} onClick={follow(crumb.href, props.onNavigate)}>{crumb.icon}<span data-crumb-words="">{crumb.label}</span></Link>
+                  : <span aria-current={last ? "page" : undefined}>{crumb.icon}<span data-crumb-words="">{crumb.label}</span></span>}</li>
               })}</ol>
             </nav>
             {headerEnd}
