@@ -108,7 +108,7 @@ body [data-ui="breadcrumbs"] [data-crumb-words] { min-width: 0; overflow: hidden
   body [data-page-actions] > .pw-save, [data-page-actions] > [data-public-sign] { font-size: 13px; }
   body [data-page-actions] > .pw-save { margin-inline-end: 4px; }
 }
-@media (max-width: 900px) { body [data-page-actions] > button { min-width: 44px; height: 44px; } [data-page-actions] { gap: 0; } [data-page-actions] > [data-share] { height: 36px; margin-inline: 8px; } }
+@media (max-width: 900px) { body [data-page-actions] > button { min-width: 44px; height: 44px; } body [data-page-actions] > [data-share] { height: 36px; } }
 [data-page-actions] > [aria-expanded="true"] { background: var(--secondary); color: var(--foreground); }
 [data-page-actions] > button[data-panel-button]:has([data-open-comments]) { width: auto; padding-inline: 6px; gap: 4px; }
 [data-open-comments] { color: var(--muted-foreground); font-size: 12px; font-weight: 500; font-variant-numeric: tabular-nums; }
