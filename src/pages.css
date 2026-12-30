@@ -420,14 +420,14 @@ button[data-page-sign]:focus-visible, [data-add-icon]:focus-visible { box-shadow
 [data-card-head] > button { margin-inline-end: -12px; }
 [data-card-head] > h2 { margin: 0; font-size: 16px; font-weight: 600; line-height: 24px; }
 [data-cards] { display: grid; grid-template-columns: repeat(var(--columns, 4), minmax(0, 1fr)); gap: 16px; margin: 0; padding: 0; list-style: none; }
-[data-page-card] { position: relative; min-width: 0; height: 196px; }
-[data-page-card] > a, [data-page-card][data-waiting] > span { display: flex; flex-direction: column; box-sizing: border-box; height: 100%; padding: 16px; overflow: hidden; border: 1px solid var(--edge); border-radius: 14px; background: var(--card); color: inherit; font-size: 13px; line-height: 18px; text-decoration: none; transition: background-color 150ms, border-color 150ms; }
+[data-page-card] { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; min-height: 148px; }
+[data-page-card] > a, [data-page-card][data-waiting] > span { display: flex; flex-direction: column; box-sizing: border-box; min-width: 0; padding: 16px; overflow: hidden; border: 1px solid var(--edge); border-radius: 14px; background: var(--card); color: inherit; font-size: 13px; line-height: 18px; text-decoration: none; transition: background-color 150ms, border-color 150ms; }
 main [data-cards] > [data-page-card] > a:focus-visible { outline: 2px solid var(--focus-soft); outline-offset: 2px; text-decoration: none; }
-[data-page-card] [data-page-icon] { flex: none; width: 24px; height: 24px; margin-bottom: 12px; }
+[data-page-card] [data-page-icon] { flex: none; width: 24px; height: 24px; margin-bottom: 8px; }
 [data-page-card] [data-page-icon="emoji"] { font-size: 21px; line-height: 24px; }
-[data-page-card] strong { display: -webkit-box; flex: none; overflow: hidden; font-size: 14px; font-weight: 500; line-height: 20px; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+[data-page-card] strong { flex: none; overflow: hidden; font-size: 14px; font-weight: 500; line-height: 20px; text-overflow: ellipsis; white-space: nowrap; }
 [data-page-card] small { flex: none; overflow: hidden; color: var(--muted-foreground); font-size: 12px; line-height: 16px; text-overflow: ellipsis; white-space: nowrap; }
-[data-page-card] p { display: -webkit-box; flex: 0 1 auto; min-height: 0; max-height: 36px; margin: 4px 0 0; overflow: hidden; color: var(--muted-foreground); overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+[data-page-card] p { flex: none; margin: 4px 0 0; overflow: hidden; color: var(--muted-foreground); text-overflow: ellipsis; white-space: nowrap; }
 [data-card-foot] { display: flex; flex: none; gap: 6px; margin-top: auto; padding-top: 8px; color: var(--muted-foreground); font-size: 12px; line-height: 16px; white-space: nowrap; }
 [data-card-foot] > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 [data-card-foot] > span + time::before { content: "·"; margin-inline-end: 6px; }
