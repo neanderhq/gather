@@ -34,9 +34,9 @@ export const userPreferences = pgTable("user_preferences", {
 });
 export const memberships = pgTable("memberships", {
   companyId: text("company_id").notNull().references(() => companies.companyId), userId: text("user_id").notNull().references(() => user.id),
-  role: text("role", { enum: ["admin", "editor", "viewer"] }).notNull(), status: text("status", { enum: ["active", "deactivated"] }).notNull().default("active"),
+  role: text("role", { enum: ["admin", "editor", "viewer"] }).notNull(), status: text("status", { enum: ["active", "deactivated", "guest"] }).notNull().default("active"),
   createdAt: time("created_at").notNull().defaultNow(),
-}, table => [primaryKey({ columns: [table.companyId, table.userId] }), check("membership_role", sql`${table.role} in ('admin','editor','viewer')`), check("membership_status", sql`${table.status} in ('active','deactivated')`)]);
+}, table => [primaryKey({ columns: [table.companyId, table.userId] }), check("membership_role", sql`${table.role} in ('admin','editor','viewer')`), check("membership_status", sql`${table.status} in ('active','deactivated','guest')`)]);
 export const groups = pgTable("groups", {
   id: text("id").primaryKey(), companyId: text("company_id").notNull().references(() => companies.companyId), name: text("name").notNull(),
 }, table => [unique().on(table.companyId, table.id), unique().on(table.companyId, table.name)]);
@@ -98,6 +98,8 @@ export const pageGrants = pgTable("page_grants", {
   id: uuid("id").primaryKey(), companyId: text("company_id").notNull().references(() => companies.companyId), pageId: uuid("page_id"), spaceId: text("space_id"),
   principalType: text("principal_type", { enum: ["user", "group"] }).notNull(), principalId: text("principal_id").notNull(),
   role: text("role", { enum: ["editor", "commenter", "viewer"] }).notNull(), createdAt: time("created_at").notNull().defaultNow(),
+  /** Added to a page that otherwise follows the workspace or the page above. */
+  additional: boolean("additional").notNull().default(false),
 }, table => [check("page_grants_principal_type", sql`${table.principalType} in ('user','group')`),
   check("page_grants_role", sql`${table.role} in ('editor','commenter','viewer')`), check("page_grants_one_target", sql`(${table.pageId} is null) <> (${table.spaceId} is null)`),
   foreignKey({ columns: [table.companyId, table.pageId], foreignColumns: [pages.companyId, pages.id] }).onDelete("cascade"),
@@ -105,6 +107,18 @@ export const pageGrants = pgTable("page_grants", {
   uniqueIndex("page_grants_page_principal_idx").on(table.companyId, table.pageId, table.principalType, table.principalId).where(sql`${table.pageId} is not null`),
   uniqueIndex("page_grants_space_principal_idx").on(table.companyId, table.spaceId, table.principalType, table.principalId).where(sql`${table.spaceId} is not null`),
   index("page_grants_principal_idx").on(table.companyId, table.principalType, table.principalId)]);
+// A page shared with an address that is not in the workspace yet. With `invitationId` it waits for that invitation to the workspace.
+export const pageInvitations = pgTable("page_invitations", {
+  id: text("id").primaryKey(), companyId: text("company_id").notNull().references(() => companies.companyId), pageId: uuid("page_id").notNull(), email: text("email").notNull(),
+  role: text("role", { enum: ["editor", "commenter", "viewer"] }).notNull(),
+  tokenHash: text("token_hash").unique(), shareTokenHash: text("share_token_hash").unique(), shareTokenCiphertext: text("share_token_ciphertext"),
+  invitationId: text("invitation_id").references(() => invitations.id), invitedBy: text("invited_by").notNull(), expiresAt: time("expires_at").notNull(),
+  usedAt: time("used_at"), cancelledAt: time("cancelled_at"), createdAt: time("created_at").notNull().defaultNow(),
+}, table => [check("page_invitations_role", sql`${table.role} in ('editor','commenter','viewer')`),
+  foreignKey({ columns: [table.companyId, table.pageId], foreignColumns: [pages.companyId, pages.id] }).onDelete("cascade"),
+  foreignKey({ columns: [table.companyId, table.invitedBy], foreignColumns: [memberships.companyId, memberships.userId] }),
+  uniqueIndex("page_invitations_open_idx").on(table.companyId, table.pageId, table.email).where(sql`${table.usedAt} is null and ${table.cancelledAt} is null`),
+  index("page_invitations_email_idx").on(table.email)]);
 export const pageFavorites = pgTable("page_favorites", {
   companyId: text("company_id").notNull().references(() => companies.companyId), userId: text("user_id").notNull(), pageId: uuid("page_id").notNull(),
   createdAt: time("created_at").notNull().defaultNow(),

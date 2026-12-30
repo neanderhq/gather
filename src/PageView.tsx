@@ -118,7 +118,7 @@ class PageEditorBoundary extends Component<{ children: ReactNode; onRetry: () =>
   }
 }
 
-export function PageView({ api, collab, members, userId, isAdmin, pageId, icon, slot, events }: { api: PagesApi; collab: CollabApi; members: Member[]; userId: string; isAdmin: boolean; pageId: string; /** As the side panel shows it, so a change by somebody else appears here too. */ icon?: string | null; /** Where the actions of the open page go, in the header of the frame. */ slot: HTMLElement | null; events: PageEvents }) {
+export function PageView({ api, collab, members, userId, isAdmin, guest = false, pageId, icon, slot, events }: { guest?: boolean; api: PagesApi; collab: CollabApi; members: Member[]; userId: string; isAdmin: boolean; pageId: string; /** As the side panel shows it, so a change by somebody else appears here too. */ icon?: string | null; /** Where the actions of the open page go, in the header of the frame. */ slot: HTMLElement | null; events: PageEvents }) {
   const [loaded, setLoaded] = useState<Loaded>({ state: "loading" }), [attempt, setAttempt] = useState(0);
   const threadId = new URLSearchParams(window.location.search).get("thread");
   // Both at once: the page and what shows it. A failure is shown where the editor stands.
@@ -131,17 +131,17 @@ export function PageView({ api, collab, members, userId, isAdmin, pageId, icon, 
       .catch(failure => { if (active) setLoaded(failure instanceof ApiError && failure.status === 404 ? { state: "missing" } : { state: "error", message: message(failure) }); });
     return () => { active = false; };
   }, [api, pageId, attempt]);
-  if (loaded.state === "ready") return <PageDocument key={loaded.page.id} api={api} collab={collab} members={members} userId={userId} isAdmin={isAdmin} initialThreadId={threadId} page={loaded.page} icon={icon === undefined ? loaded.page.icon : icon} slot={slot} events={events}/>;
+  if (loaded.state === "ready") return <PageDocument key={loaded.page.id} api={api} collab={collab} members={members} userId={userId} isAdmin={isAdmin} guest={guest} initialThreadId={threadId} page={loaded.page} icon={icon === undefined ? loaded.page.icon : icon} slot={slot} events={events}/>;
   if (loaded.state === "loading") return <div className="pw-page"><PageLoader mark={<RoundMark/>} label="Opening the page"/></div>;
-  if (loaded.state === "missing") return <EmptyState icon={<FileQuestion/>} title="Page not found or you don’t have access" action={<Button variant="outline" onClick={() => events.onOpen("")}>Go to Home</Button>}>It may be in the archive, or nobody has shared it with you yet. Ask a colleague to share it if you need it.</EmptyState>;
+  if (loaded.state === "missing") return <EmptyState icon={<FileQuestion/>} title="Page not found or you don’t have access" action={<Button variant="outline" onClick={() => events.onOpen("")}>Go to Home</Button>}>It may be in the archive, or nobody has shared it with you yet. Ask the person who shared it if you need it.</EmptyState>;
   return <Problem retry={() => setAttempt(value => value + 1)}>{loaded.message}</Problem>;
 }
 
 // One open page. Edits autosave about a second after typing stops, always against the revision they started from.
 // A 409 stops autosaving and the editor becomes read-only until the person chooses a version in the conflict panel.
-function PageDocument({ api, collab, members, userId, isAdmin, initialThreadId, page, icon, slot, events }: { api: PagesApi; collab: CollabApi; members: Member[]; userId: string; isAdmin: boolean; initialThreadId: string | null; page: PageDetail; icon: string | null; slot: HTMLElement | null; events: PageEvents }) {
+function PageDocument({ api, collab, members, userId, isAdmin, guest, initialThreadId, page, icon, slot, events }: { guest: boolean; api: PagesApi; collab: CollabApi; members: Member[]; userId: string; isAdmin: boolean; initialThreadId: string | null; page: PageDetail; icon: string | null; slot: HTMLElement | null; events: PageEvents }) {
   const canEdit = page.role === "editor";
-  const canManageSnapshot = isAdmin || page.ownerId === userId;
+  const canManageSnapshot = !guest && (isAdmin || page.ownerId === userId);
   const saverKey = `${api.companyId}:${page.id}`;
   const [saver] = useState(() => waitingSaver(saverKey) ?? new PageSaver(api, page));
   const [conflictBusy, setConflictBusy] = useState(false), [conflictNote, setConflictNote] = useState<{ text: string; copyId?: string } | null>(null);
@@ -208,10 +208,10 @@ function PageDocument({ api, collab, members, userId, isAdmin, initialThreadId, 
     if (!conflict) return;
     setConflictBusy(true);
     try {
-      const created = await api.create({ title: `${savedTitle || "Untitled"} (my version)`.slice(0, 200), parentId: page.parentId, icon });
+      const created = await api.create({ title: `${savedTitle || "Untitled"} (my version)`.slice(0, 200), parentId: guest ? page.id : page.parentId, icon });
       await api.save(created.id, conflict.yours.content, 1);
       events.onChanged();
-      setConflictNote({ text: "Your version was saved as a new page next to this one.", copyId: created.id });
+      setConflictNote({ text: `Your version was saved as a new page ${guest ? "inside" : "next to"} this one.`, copyId: created.id });
     } catch (failure) { setConflictNote({ text: message(failure) }); }
     finally { setConflictBusy(false); }
   }
@@ -270,12 +270,12 @@ function PageDocument({ api, collab, members, userId, isAdmin, initialThreadId, 
     <span className={`pw-save pw-save-${canEdit ? saveState : "view"}`} role="status" aria-live="polite">{status}</span>
     {publicPage?.published && <button type="button" data-public-sign="" className={tapIcon} title="Everyone with the link can read this page" onClick={() => void openPublic()}><Globe aria-hidden="true"/><span>Public</span></button>}
     <Button variant="ghost" size="icon" className={`max-md:hidden ${tapIcon}`} aria-pressed={favorite} aria-label={starLabel} title={starLabel} onClick={() => void toggleFavorite()}><Star fill={favorite ? "currentColor" : "none"} aria-hidden="true"/></Button>
-    <Button ref={shareButton} data-share="" variant="outline" className="max-md:hidden" disabled={!!conflict} onClick={() => void share()}>{canEdit ? "Share" : "Who can open it"}</Button>
+    {!guest && <Button ref={shareButton} data-share="" variant="outline" className="max-md:hidden" disabled={!!conflict} onClick={() => void share()}>{canEdit ? "Share" : "Who can open it"}</Button>}
     <DropdownMenu modal={false}>
       <DropdownMenuTrigger asChild><Button variant="ghost" size="icon" className={tapIcon} aria-label="Page actions"><Ellipsis aria-hidden="true"/></Button></DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-56">
         <DropdownMenuItem aria-expanded={panelOpen} onSelect={discuss}>Discussion &amp; history</DropdownMenuItem>
-        <DropdownMenuItem className="md:hidden" disabled={!!conflict} onSelect={() => void share()}>{canEdit ? "Share" : "Who can open it"}</DropdownMenuItem>
+        {!guest && <DropdownMenuItem className="md:hidden" disabled={!!conflict} onSelect={() => void share()}>{canEdit ? "Share" : "Who can open it"}</DropdownMenuItem>}
         {canManageSnapshot && (canEdit || publicPage?.published) && <DropdownMenuItem onSelect={() => void openPublic()}>Public page</DropdownMenuItem>}
         <DropdownMenuItem className="md:hidden" onSelect={() => void toggleFavorite()}>{starLabel}</DropdownMenuItem>
         <DropdownMenuSeparator/>
@@ -283,9 +283,9 @@ function PageDocument({ api, collab, members, userId, isAdmin, initialThreadId, 
         <DropdownMenuItem disabled={printing} onSelect={() => void exportPdf()}>{printing ? "Preparing PDF…" : "PDF"}</DropdownMenuItem>
         {canEdit && <><DropdownMenuSeparator/>
           <DropdownMenuItem onSelect={() => events.onAction("subpage", page.id)}>Add a subpage</DropdownMenuItem>
-          <DropdownMenuItem onSelect={() => events.onAction("duplicate", page.id)}>Duplicate</DropdownMenuItem>
+          {!guest && <><DropdownMenuItem onSelect={() => events.onAction("duplicate", page.id)}>Duplicate</DropdownMenuItem>
           <DropdownMenuItem onSelect={() => events.onAction("move", page.id)}>Move to…</DropdownMenuItem>
-          <DropdownMenuItem onSelect={() => events.onAction("archive", page.id)}>Archive</DropdownMenuItem></>}
+          <DropdownMenuItem onSelect={() => events.onAction("archive", page.id)}>Archive</DropdownMenuItem></>}</>}
       </DropdownMenuContent>
     </DropdownMenu>
   </>;
@@ -322,7 +322,7 @@ function PageDocument({ api, collab, members, userId, isAdmin, initialThreadId, 
     {early !== null && <textarea ref={earlyField} className="pw-early" aria-label="Page content" value={early} onChange={event => { const text = event.target.value; setEarly(text); saver.editText([...(text ? text.split("\n").map(line => ({ type: "paragraph", content: line ? [{ type: "text", text: line, styles: {} }] : [] })) : []), ...beforeEarly.current]); }}/>}
     <PageEditorBoundary key={editorKey} onRetry={() => setEditorKey(value => value + 1)}><Suspense fallback={<PageLoader mark={<RoundMark/>} label="Opening the page"/>}><PageEditor content={editorContent} editable={canEdit && !conflict} label="Page content" outline takeEarly={takeEarly} onChange={changed} comments={{ api: collab, pageId: page.id, userId, isAdmin, canComment: page.role !== "viewer" && !conflict, prepare: prepareComment, onCreated: () => setPanelOpen(true) }} uploadFile={uploadFile}/></Suspense></PageEditorBoundary>
     <PageBacklinks api={collab} pageId={page.id}/>
-  </div>{panelOpen && <PageCollaborationPanel api={collab} page={page} members={members} userId={userId} isAdmin={isAdmin} activeThreadId={initialThreadId} canRestore={canEdit && saveState === "saved" && !conflict} onClose={() => setPanelOpen(false)} onRestored={restoreRevision}/>}</div>
+  </div>{panelOpen && <PageCollaborationPanel api={collab} page={page} members={members} userId={userId} isAdmin={isAdmin} guest={guest} activeThreadId={initialThreadId} canRestore={canEdit && saveState === "saved" && !conflict} onClose={() => setPanelOpen(false)} onRestored={restoreRevision}/>}</div>
     {publicOpen && <PublicPageDialog api={api} pageId={page.id} title={savedTitle || "Untitled"} state={publicPage} canUpdate={canEdit} prepare={async () => { await saver.save(); return !canEdit || !saver.unsaved; }} changed={loadPublic} close={() => setPublicOpen(false)}/>}</>;
 }
 
@@ -330,7 +330,7 @@ type ReviewInfo = NonNullable<PageDetail["review"]>;
 const doneWords: Record<string, string> = { icon_changed: "Changed the icon", created: "Created the page", edited: "Edited the text", moved: "Moved the page", archived: "Archived the page", restored: "Restored the page", commented: "Commented", resolved: "Resolved a comment", reopened: "Reopened a comment", access_changed: "Changed who can open it", reviewed: "Marked the page as reviewed", verified: "Marked the page as reviewed" };
 const activityWords = (row: ActivityRow) => row.action === "renamed" ? `Changed the title to “${pageTitle(row.detail ?? "")}”` : doneWords[row.action] ?? row.detail ?? row.action;
 const panelTabs = ["comments", "history", "activity", "details"] as const;
-function PageCollaborationPanel({ api, page, members, userId, isAdmin, activeThreadId, canRestore, onClose, onRestored }: { api: CollabApi; page: PageDetail; members: Member[]; userId: string; isAdmin: boolean; activeThreadId: string | null; canRestore: boolean; onClose: () => void; onRestored: (result: { revision: number; content: Block[] }) => void }) {
+function PageCollaborationPanel({ api, page, members, userId, isAdmin, guest, activeThreadId, canRestore, onClose, onRestored }: { api: CollabApi; page: PageDetail; members: Member[]; userId: string; isAdmin: boolean; guest: boolean; activeThreadId: string | null; canRestore: boolean; onClose: () => void; onRestored: (result: { revision: number; content: Block[] }) => void }) {
   const [tab, setTab] = useState<(typeof panelTabs)[number]>("comments"), [loaded, setLoaded] = useState(false);
   const [threads, setThreads] = useState<Thread[]>([]), [revisions, setRevisions] = useState<RevisionRow[]>([]), [activity, setActivity] = useState<ActivityRow[]>([]);
   const [review, setReview] = useState<ReviewInfo | null>(page.review ?? null), [preview, setPreview] = useState<{ revision: number; content: Block[] } | null>(null);
@@ -389,7 +389,7 @@ function PageCollaborationPanel({ api, page, members, userId, isAdmin, activeThr
       {error && <Problem retry={loaded ? undefined : () => void refresh().catch(failure => setError(message(failure)))}>{error}</Problem>}
       {!loaded && !error && <LoadingRows rows={3} label="Loading page details"/>}
       {tab === "comments" && loaded && <>
-        {canComment && <form className="pw-panel-form" onSubmit={event => void submitComment(event)}><Label htmlFor="pw-comment">Add a comment</Label><MentionTextarea id="pw-comment" api={api} pageId={page.id} value={draft} onChange={setDraft} label="Add a comment" placeholder="Write @ to mention a colleague" rows={3}/><Button size="sm" disabled={busy || !draft.trim()}>Comment</Button></form>}
+        {canComment && <form className="pw-panel-form" onSubmit={event => void submitComment(event)}><Label htmlFor="pw-comment">Add a comment</Label><MentionTextarea id="pw-comment" api={api} pageId={page.id} value={draft} onChange={setDraft} label="Add a comment" placeholder={guest ? "" : "Write @ to mention a colleague"} rows={3}/><Button size="sm" disabled={busy || !draft.trim()}>Comment</Button></form>}
         {!threads.length && <p className="pw-panel-empty">No comments yet.</p>}
         {!!threads.length && !shown.length && <p className="pw-panel-empty">No open comments.</p>}
         {shown.map(thread => <article className="pw-thread" data-thread-id={thread.id} key={thread.id}>
@@ -402,7 +402,7 @@ function PageCollaborationPanel({ api, page, members, userId, isAdmin, activeThr
           </div>)}
           {canComment && <div className="pw-thread-actions"><Button type="button" variant="ghost" size="sm" onClick={() => { setReplyId(replyId === thread.id ? "" : thread.id); setReplyDraft(""); }}>Reply</Button><Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => void act(() => api.resolve(page.id, thread.id, !thread.resolved))}>{thread.resolved ? "Reopen" : "Resolve"}</Button></div>}
           {thread.resolved && <Status tone="success">Resolved</Status>}
-          {replyId === thread.id && <form className="pw-panel-form pw-reply-form" onSubmit={event => void submitComment(event, thread.id)}><MentionTextarea api={api} pageId={page.id} value={replyDraft} onChange={setReplyDraft} label="Reply" placeholder="Write @ to mention a colleague" rows={2} autoFocus/><Button size="sm" disabled={busy || !replyDraft.trim()}>Reply</Button></form>}
+          {replyId === thread.id && <form className="pw-panel-form pw-reply-form" onSubmit={event => void submitComment(event, thread.id)}><MentionTextarea api={api} pageId={page.id} value={replyDraft} onChange={setReplyDraft} label="Reply" placeholder={guest ? "" : "Write @ to mention a colleague"} rows={2} autoFocus/><Button size="sm" disabled={busy || !replyDraft.trim()}>Reply</Button></form>}
         </article>)}
         {resolved > 0 && <Button type="button" variant="ghost" size="sm" className="self-start" aria-expanded={showResolved} onClick={() => setShowResolved(value => !value)}>{showResolved ? "Hide resolved comments" : `Show ${resolved} resolved`}</Button>}
       </>}
@@ -413,7 +413,7 @@ function PageCollaborationPanel({ api, page, members, userId, isAdmin, activeThr
       </>}
       {tab === "activity" && loaded && <ol data-person-history="">{activity.map(row => <li key={row.id}><InitialsAvatar id={row.actorId} name={row.actorName} size="small"/><div data-entry=""><span data-entry-name="">{row.actorName}</span><p>{activityWords(row)}{row.count > 1 && row.action === "edited" ? ` (${row.count} times)` : ""}</p><p data-entry-meta=""><time dateTime={row.updatedAt}>{dayTime(row.updatedAt)}</time></p></div></li>)}</ol>}
       {tab === "details" && loaded && <section className="pw-review-card">
-        <div className="grid gap-2"><Label htmlFor="page-owner">Owner</Label>{canEdit ? <SearchSelect id="page-owner" className="w-full" label="Page owner" noun="people" value={review?.ownerId ?? page.ownerId} disabled={busy} options={members.filter(member => member.status === "active" || member.userId === review?.ownerId).map(member => ({ value: member.userId, label: member.name, note: member.email, picture: <InitialsAvatar id={member.userId} name={member.name} size="small"/> }))} onChange={ownerId => void saveReview({ ownerId })}/> : <span className="flex items-center gap-2 text-sm"><InitialsAvatar id={review?.ownerId} name={review?.ownerName} size="small"/>{review?.ownerName}</span>}</div>
+        <div className="grid gap-2"><Label htmlFor="page-owner">Owner</Label>{canEdit && !guest ? <SearchSelect id="page-owner" className="w-full" label="Page owner" noun="people" value={review?.ownerId ?? page.ownerId} disabled={busy} options={members.filter(member => member.status === "active" || member.userId === review?.ownerId).map(member => ({ value: member.userId, label: member.name, note: member.email, picture: <InitialsAvatar id={member.userId} name={member.name} size="small"/> }))} onChange={ownerId => void saveReview({ ownerId })}/> : <span className="flex items-center gap-2 text-sm"><InitialsAvatar id={review?.ownerId} name={review?.ownerName} size="small"/>{review?.ownerName}</span>}</div>
         <div className="flex flex-wrap items-center gap-2"><Status tone={review?.state === "verified" ? "success" : review?.state === "stale" ? "warning" : "neutral"}>{review?.state === "verified" ? "Reviewed" : review?.state === "stale" ? "Review due" : "Not reviewed yet"}</Status>{review?.dueAt && <span className="text-sm text-muted-foreground">Next review {day(review.dueAt)}</span>}</div>
         {review?.lastReviewedAt && <p className="text-sm text-muted-foreground">Last reviewed by {review.lastReviewedByName ?? "a colleague"} on {day(review.lastReviewedAt)}</p>}
         {canReview && <><div className="grid gap-2"><Label htmlFor="review-interval">Review every</Label><Select value={String(review?.reviewIntervalDays ?? "none")} disabled={busy} onValueChange={value => void saveReview({ reviewIntervalDays: value === "none" ? null : Number(value) })}><SelectTrigger id="review-interval" className="w-full"><SelectValue/></SelectTrigger><SelectContent><SelectItem value="none">Never</SelectItem><SelectItem value="30">30 days</SelectItem><SelectItem value="90">90 days</SelectItem><SelectItem value="180">6 months</SelectItem><SelectItem value="365">Year</SelectItem></SelectContent></Select></div>

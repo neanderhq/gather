@@ -1,7 +1,7 @@
 import { createContext, useContext, type ComponentProps, type MouseEvent } from "react";
 
 /** Addresses inside the app. `href` adds the workspace for people who are in more than one. */
-export type Nav = { href: (path: string) => string; go: (path: string, options?: { replace?: boolean }) => void };
+export type Nav = { href: (path: string) => string; go: (path: string, options?: { replace?: boolean }) => void; /** The person only sees pages shared with them. */ guest?: boolean };
 export const NavContext = createContext<Nav>({ href: path => path, go: () => undefined });
 export const useNav = () => useContext(NavContext);
 export const pagePath = (id: string) => `/p/${encodeURIComponent(id)}`;

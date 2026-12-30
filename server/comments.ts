@@ -6,7 +6,7 @@ import { memberNames, notFound, pageAccess, plainText, uuidPattern, type Db, typ
 import { anchorPlacement, blockTexts, preserveNativeRanges, resolveAnchor } from "./anchors.ts";
 import { recordActivity } from "./activity.ts";
 import { notify } from "./notifications.ts";
-import { visibleRoles } from "./permissions.ts";
+import { inWorkspace, visibleRoles } from "./permissions.ts";
 
 // Page and inline comments under pages/:id/comments. Viewers read; commenters and editors write, reply, resolve and reopen.
 // People edit and delete only their own messages; administrators may delete any message. Deleting keeps the thread.
@@ -25,15 +25,19 @@ function anchorOf(value: unknown): CommentAnchor {
 
 // '@' tokens become user ids of active members: an exact email first, otherwise a unique match on the email name
 // (before the @) or the display name without spaces. Ambiguous tokens are ignored.
-async function resolveMentions(db: Db, companyId: string, body: string) {
+async function resolveMentions(db: Db, companyId: string, body: string, guest?: boolean) {
+  // A guest does not find out who else is in the workspace.
+  if (guest) return [];
   const tokens = [...body.matchAll(/(?:^|[^\w@.])@([\w.+-]+(?:@[\w-]+(?:\.[\w-]+)+)?)/g)].map(match => match[1].replace(/\.+$/, "").toLowerCase()).filter(Boolean);
   if (!tokens.length) return [];
-  const members = await db.select({ id: user.id, name: user.name, email: user.email }).from(memberships).innerJoin(user, eq(user.id, memberships.userId))
-    .where(and(eq(memberships.companyId, companyId), eq(memberships.status, "active")));
+  const members = await db.select({ id: user.id, name: user.name, email: user.email, status: memberships.status }).from(memberships).innerJoin(user, eq(user.id, memberships.userId))
+    .where(and(eq(memberships.companyId, companyId), inWorkspace));
   const ids = new Set<string>();
   for (const token of new Set(tokens)) {
     const exact = members.filter(member => member.email.toLowerCase() === token);
-    const loose = members.filter(member => member.email.toLowerCase().split("@")[0] === token || member.name.replace(/\s+/g, "").toLowerCase() === token);
+    const named = members.filter(member => member.email.toLowerCase().split("@")[0] === token || member.name.replace(/\s+/g, "").toLowerCase() === token);
+    // Guests choose their name themselves, so a member of that name comes first.
+    const inside = named.filter(member => member.status === "active"), loose = inside.length ? inside : named;
     const match = exact.length === 1 ? exact : loose.length === 1 ? loose : [];
     for (const member of match) ids.add(member.id);
   }
@@ -95,19 +99,33 @@ async function list(db: Db, companyId: string, pageId: string, content: unknown)
   }));
 }
 
+/** A mention is written with the address of the person. A guest reads the name instead. What a guest wrote stays as typed,
+ * apart from people it did mention: otherwise writing an address would tell whether it belongs to somebody here. */
+async function withoutAddresses(db: Db, companyId: string, threads: Awaited<ReturnType<typeof list>>) {
+  const people = await db.select({ id: user.id, name: user.name, email: user.email, status: memberships.status }).from(memberships).innerJoin(user, eq(user.id, memberships.userId)).where(eq(memberships.companyId, companyId));
+  people.sort((left, right) => right.email.length - left.email.length);
+  const members = new Set(people.filter(person => person.status !== "guest").map(person => person.id));
+  const clean = (message: { authorId: string; body: string; mentions: { userId: string }[] }) => people.reduce((body, person) => {
+    if (!members.has(message.authorId) && !message.mentions.some(item => item.userId === person.id)) return body;
+    return body.replace(new RegExp(`@${person.email.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w])`, "gi"), () => `@${person.name}`);
+  }, message.body);
+  return threads.map(thread => ({ ...thread, messages: thread.messages.map(message => ({ ...message, body: clean(message) })) }));
+}
+
 // GET/POST pages/:id/comments, POST pages/:id/comments/:threadId/(replies|resolve|reopen),
 // PATCH/DELETE pages/:id/comments/:threadId/messages/:messageId
-export async function commentRoute({ db, request, method, companyId, userId, admin, parts }: RouteContext, pageId: string) {
+export async function commentRoute({ db, request, method, companyId, userId, admin, guest, parts }: RouteContext, pageId: string) {
   const [, , , threadId, action, messageId] = parts;
   if (parts.length === 4 && threadId === "mentions" && method === "GET") {
     await pageAccess(db, companyId, userId, pageId, "viewer");
+    if (guest) return json({ members: [] });
     const params = new URL(request.url).searchParams;
     const query = (params.get("q") ?? "").trim().toLowerCase();
     const requestedLimit = Number(params.get("limit") ?? 8);
     const limit = Number.isInteger(requestedLimit) ? Math.max(1, Math.min(8, requestedLimit)) : 8;
     const candidates = await db.select({ userId: memberships.userId, name: user.name, email: user.email })
       .from(memberships).innerJoin(user, eq(user.id, memberships.userId))
-      .where(and(eq(memberships.companyId, companyId), eq(memberships.status, "active")));
+      .where(and(eq(memberships.companyId, companyId), inWorkspace));
     const matches = candidates.filter(member => member.userId !== userId && (!query || member.name.toLowerCase().includes(query) || member.email.toLowerCase().includes(query)))
       .sort((left, right) => left.name.localeCompare(right.name) || left.email.localeCompare(right.email));
     const members = [];
@@ -120,7 +138,8 @@ export async function commentRoute({ db, request, method, companyId, userId, adm
   }
   if (parts.length === 3 && method === "GET") {
     const { page } = await pageAccess(db, companyId, userId, pageId, "viewer");
-    return json({ threads: await list(db, companyId, pageId, page.content) });
+    const threads = await list(db, companyId, pageId, page.content);
+    return json({ threads: guest ? await withoutAddresses(db, companyId, threads) : threads });
   }
   if (parts.length === 3 && method === "POST") {
     const body = await bodyOf(request);
@@ -134,7 +153,7 @@ export async function commentRoute({ db, request, method, companyId, userId, adm
       const id = randomUUID();
       const placed = anchor ? resolveAnchor(page.content, anchor) : null;
       await tx.insert(commentThreads).values({ id, companyId, pageId, kind: kind as "page" | "inline", anchor, anchorStatus: placed?.status ?? null, anchorBlockId: placed?.blockId ?? null, createdBy: userId });
-      const mentions = await resolveMentions(tx, companyId, text);
+      const mentions = await resolveMentions(tx, companyId, text, guest);
       await tx.insert(commentMessages).values({ id: randomUUID(), companyId, threadId: id, authorId: userId, body: text, mentions });
       await recordActivity(tx, companyId, pageId, userId, "commented");
       await notifyForMessage(tx, companyId, pageId, id, userId, mentions);
@@ -150,7 +169,7 @@ export async function commentRoute({ db, request, method, companyId, userId, adm
       const thread = await threadFor(tx, companyId, pageId, threadId);
       if (action === "replies") {
         const id = randomUUID();
-        const mentions = await resolveMentions(tx, companyId, text);
+        const mentions = await resolveMentions(tx, companyId, text, guest);
         await tx.insert(commentMessages).values({ id, companyId, threadId: thread.id, authorId: userId, body: text, mentions });
         await tx.update(commentThreads).set({ updatedAt: new Date() }).where(and(eq(commentThreads.companyId, companyId), eq(commentThreads.id, thread.id)));
         await recordActivity(tx, companyId, pageId, userId, "commented");
@@ -181,7 +200,7 @@ export async function commentRoute({ db, request, method, companyId, userId, adm
         return;
       }
       if (message.authorId !== userId) fail(403, "You can only edit your own comments.");
-      const mentions = await resolveMentions(tx, companyId, text);
+      const mentions = await resolveMentions(tx, companyId, text, guest);
       await tx.update(commentMessages).set({ body: text, mentions, editedAt: new Date() }).where(where);
       const added = mentions.filter(id => !message.mentions.includes(id));
       if (added.length) await notify(tx, companyId, { recipients: added, kind: "mention", pageId, actorId: userId, threadId: thread.id });

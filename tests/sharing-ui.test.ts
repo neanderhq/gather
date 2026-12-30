@@ -8,7 +8,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { transformWithOxc } from "vite";
 import postcss from "postcss";
-import { accessChanged, availablePrincipals, emptyGrantMessage, inheritLabel, moveNeedsReview, sharingPrincipals } from "../src/sharingModel.ts";
+import { accessChanged, availablePrincipals, emptyGrantMessage, impactWords, inheritLabel, keptGrants, moveNeedsReview, sharingPrincipals, takeAddresses } from "../src/sharingModel.ts";
 
 test("sharing UI offers active users and groups without duplicating selected entries", () => {
   const principals = sharingPrincipals([
@@ -78,14 +78,16 @@ test("sharing UI knows whether something changed and names what a page follows",
 });
 
 async function loadPermissionDetails() {
-  const source = new URL("../src/PermissionDetails.tsx", import.meta.url);
-  const result = await transformWithOxc(readFileSync(source, "utf8"), fileURLToPath(source), { jsx: { runtime: "automatic" } });
   const temporaryRoot = new URL("../.tmp/", import.meta.url);
   await mkdir(temporaryRoot, { recursive: true });
   const directory = await mkdtemp(fileURLToPath(new URL("sharing-ui-", temporaryRoot)));
   try {
     const compiled = join(directory, "PermissionDetails.mjs");
-    await writeFile(compiled, result.code);
+    for (const [name, output] of [["PermissionDetails.tsx", "PermissionDetails.mjs"], ["sharingModel.ts", "sharingModel.mjs"]]) {
+      const source = new URL(`../src/${name}`, import.meta.url);
+      const result = await transformWithOxc(readFileSync(source, "utf8"), fileURLToPath(source), { jsx: { runtime: "automatic" } });
+      await writeFile(join(directory, output), result.code.replace(/from "\.\/sharingModel"/, 'from "./sharingModel.mjs"'));
+    }
     return (await import(pathToFileURL(compiled).href) as typeof import("../src/PermissionDetails.tsx")).PermissionDetails;
   } finally { await rm(directory, { recursive: true, force: true }); }
 }
@@ -97,9 +99,26 @@ test("rendered permission details distinguish inheritance and overrides", async 
   const html = renderToStaticMarkup(createElement(Details, { summary, inherits: true, label: () => "Team group" }));
   const admin = renderToStaticMarkup(createElement(Details, { summary: { ...summary, workspaceRole: "admin" }, inherits: false, label: () => "Team group" }));
   assert.match(admin, /You <strong>can edit<\/strong>, because admins can always open and edit everything/);
-  assert.match(html, /aria-label="Who can open it"/); assert.match(html, /Team group/); assert.match(html, /can comment/);
+  assert.match(html, /aria-label="Who can open it"/); assert.match(html, /Team group/); assert.match(html, /Commenter/);
   const explicit = renderToStaticMarkup(createElement(Details, { summary, inherits: false, label: () => "Team group" }));
   assert.doesNotMatch(explicit, /Team handbook|Team group/);
   const readOnly = renderToStaticMarkup(createElement(Details, { summary: { ...summary, canManage: false, role: "viewer" }, inherits: true, label: () => "Secret principal" }));
   assert.match(readOnly, /Everyone who can open “Team handbook”/); assert.match(readOnly, /You can’t see who that is/); assert.match(readOnly, /Only people who can edit may change/); assert.doesNotMatch(readOnly, /Secret principal/);
+});
+
+test("addresses in the first field of Share become entries, words of a name stay words", () => {
+  const people = sharingPrincipals([{ userId: "nora", name: "Nora Berg", email: "nora@example.test", role: "editor", status: "active", joinedAt: "2026-01-01T00:00:00Z", picture: null }, { userId: "gus", name: "Gus", email: "gus@outside.test", role: "viewer", status: "guest", joinedAt: "2026-01-01T00:00:00Z", picture: null }], []);
+  assert.equal(people.length, 2); assert.match(people[1].note, /Guest/);
+  assert.deepEqual(takeAddresses("Nora Be", people, []), { chosen: [], rest: "Nora Be" });
+  assert.deepEqual(takeAddresses("pat@outside.test", people, []), { chosen: [], rest: "pat@outside.test" }, "still being typed");
+  assert.deepEqual(takeAddresses("pat@outside.test, <NORA@example.test>; pat@outside.test ", people, []), { chosen: [{ key: "pat@outside.test", name: "pat@outside.test" }, { key: "user:nora", name: "Nora Berg", person: { type: "user", id: "nora" } }], rest: "" });
+  assert.deepEqual(takeAddresses("pat@outside.test wrong@", people, [], true), { chosen: [{ key: "pat@outside.test", name: "pat@outside.test" }], rest: "wrong@" });
+});
+test("changing the choice says who gets in and who does not, and keeps guests", () => {
+  const person = (name: string) => ({ id: name, name, guest: false });
+  assert.equal(impactWords({ gains: [person("Ann")], loses: [person("Bo"), person("Cy")], differs: [] }), "Ann will be able to open it. Bo and Cy lose access.");
+  assert.equal(impactWords({ gains: [], loses: ["A", "B", "C", "D", "E"].map(person), differs: [] }), "A, B, C and 2 others lose access.");
+  const guest = { principalType: "user" as const, principalId: "gus", role: "viewer" as const, guest: true }, member = { principalType: "user" as const, principalId: "nora", role: "editor" as const };
+  assert.deepEqual(keptGrants({ inherits: false, grants: [guest, member] }, [guest, member], true), [guest]);
+  assert.deepEqual(keptGrants({ inherits: true, grants: [guest, member] }, [guest, member], true), [guest, member]);
 });

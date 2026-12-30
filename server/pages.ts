@@ -3,9 +3,9 @@ import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, ne, sql, type SQL } from "drizzle-orm";
 import type { Database, Transaction } from "./database.ts";
-import { attachments, attachmentContents, auditEvents, commentThreads, groups, memberships, pageFavorites, pageGrants, pageRevisions, pages, pageTags, pageVisits, publicPageSnapshots, spaces, user } from "./schema.ts";
+import { attachments, attachmentContents, auditEvents, commentThreads, groups, memberships, pageFavorites, pageGrants, pageInvitations, pageRevisions, pages, pageTags, pageVisits, publicPageSnapshots, spaces, user } from "./schema.ts";
 import { bodyOf, fail, json } from "./http.ts";
-import { activeMember, canMove, canRestore, effectiveRole, maxDepth, spaceRole, visibleRoles, type PageRole } from "./permissions.ts";
+import { activeMember, canMove, canRestore, effectiveRole, inWorkspace, maxDepth, spaceRole, visibleRoles, type PageRole } from "./permissions.ts";
 import { contentToMarkdown, markdownImportIcon, markdownImportTitle, markdownToContent, maxContentBytes, safeLink, safeMediaUrl, sanitizeContent, tableCellContent } from "./content.ts";
 import { activityRoute, lastChanges, recordActivity } from "./activity.ts";
 import { commentRoute, preserveAnchors, refreshAnchors } from "./comments.ts";
@@ -20,7 +20,9 @@ import { templateById, templateContent, templatesRoute } from "./templates.ts";
 import { reviewDueRoute, reviewInfo, reviewRoute } from "./review.ts";
 import { deliverPendingNotificationEmails } from "./notifications.ts";
 import type { MailProvider } from "./mail.ts";
-import { lockSharing, moveImpact } from "./sharing.ts";
+import { accessImpact, lockSharing } from "./sharing.ts";
+import { guestMay } from "./guest-access.ts";
+import { invitedTo, shareRoute, type Sender } from "./page-sharing.ts";
 import { decryptInvitationToken, encryptInvitationToken } from "./invitations.ts";
 import { pictureRequestLimit } from "./pictures.ts";
 
@@ -140,7 +142,7 @@ async function pageFor(db: Db, companyId: string, userId: string, pageId: string
 }
 
 type GrantInput = { principalType: "user" | "group"; principalId: string; role: PageRole };
-// New grants may only name active members or groups of this company; duplicates collapse to the last entry.
+// New grants may only name people in this workspace, guests too, or groups of this company; duplicates collapse to the last entry.
 async function grantList(db: Db, companyId: string, value: unknown, target: SQL): Promise<GrantInput[]> {
   if (!Array.isArray(value) || value.length > 200) return fail(400, "grants must be a list of up to 200 entries.");
   const byPrincipal = new Map<string, GrantInput>();
@@ -154,7 +156,7 @@ async function grantList(db: Db, companyId: string, value: unknown, target: SQL)
   const userIds = grants.filter(grant => grant.principalType === "user").map(grant => grant.principalId);
   const groupIds = grants.filter(grant => grant.principalType === "group").map(grant => grant.principalId);
   const activeUsers = userIds.length ? await db.select({ id: memberships.userId }).from(memberships)
-    .where(and(eq(memberships.companyId, companyId), eq(memberships.status, "active"), inArray(memberships.userId, userIds))) : [];
+    .where(and(eq(memberships.companyId, companyId), inWorkspace, inArray(memberships.userId, userIds))) : [];
   const knownGroups = groupIds.length ? await db.select({ id: groups.id }).from(groups).where(and(eq(groups.companyId, companyId), inArray(groups.id, groupIds))) : [];
   // Someone removed from the workspace can stay listed where they already were; it gives them nothing while they are away.
   const known = new Set(activeUsers.map(row => row.id));
@@ -168,43 +170,47 @@ async function grantList(db: Db, companyId: string, value: unknown, target: SQL)
 async function describeGrants(db: Db, companyId: string, target: SQL) {
   const rows = await db.select({ principalType: pageGrants.principalType, principalId: pageGrants.principalId, role: pageGrants.role }).from(pageGrants)
     .where(and(eq(pageGrants.companyId, companyId), target)).orderBy(asc(pageGrants.createdAt));
-  const users = new Map((await db.select({ id: user.id, name: user.name, email: user.email, status: memberships.status }).from(memberships).innerJoin(user, eq(user.id, memberships.userId))
-    .where(eq(memberships.companyId, companyId))).map(row => [row.id, `${row.name} (${row.email})${row.status === "active" ? "" : " · removed from the workspace"}`]));
+  const people = await db.select({ id: user.id, name: user.name, email: user.email, status: memberships.status }).from(memberships).innerJoin(user, eq(user.id, memberships.userId)).where(eq(memberships.companyId, companyId));
+  const users = new Map(people.map(row => [row.id, `${row.name} (${row.email})${row.status === "deactivated" ? " · removed from the workspace" : ""}`])), guests = new Set(people.filter(row => row.status === "guest").map(row => row.id));
   const groupNames = new Map((await db.select({ id: groups.id, name: groups.name }).from(groups).where(eq(groups.companyId, companyId))).map(row => [row.id, row.name]));
-  return rows.map(row => ({ ...row, name: (row.principalType === "user" ? users : groupNames).get(row.principalId) ?? "Unknown" }));
+  return rows.map(row => ({ ...row, name: (row.principalType === "user" ? users : groupNames).get(row.principalId) ?? "Unknown", ...(row.principalType === "user" && guests.has(row.principalId) ? { guest: true } : {}) }));
 }
 
 async function inheritedAccess(db: Db, companyId: string, userId: string, page: { parentId: string | null; spaceId: string | null }, revealEntries: boolean) {
   let parentId = page.parentId;
   const seen = new Set<string>();
+  // People added to a page on the way up can open this one, too. Whoever manages this page sees them.
+  const extra: Awaited<ReturnType<typeof describeGrants>> = [];
   while (parentId && !seen.has(parentId) && seen.size < maxDepth) {
     seen.add(parentId);
     const [parent] = await db.select().from(pages).where(and(eq(pages.companyId, companyId), eq(pages.id, parentId)));
     if (!parent) break;
+    if (parent.inherits && revealEntries) extra.push(...await describeGrants(db, companyId, and(eq(pageGrants.pageId, parent.id), eq(pageGrants.additional, true))!));
     if (!parent.inherits) {
       const role = await effectiveRole(db, companyId, userId, parent.id);
       const entriesVisible = role === "editor" && revealEntries;
-      return { source: role ? `Page: ${parent.title || "Untitled"}` : "An inaccessible ancestor", grants: entriesVisible ? await describeGrants(db, companyId, eq(pageGrants.pageId, parent.id)) : [], entriesVisible, workspaceAccess: false };
+      return { source: role ? `Page: ${parent.title || "Untitled"}` : "An inaccessible ancestor", grants: entriesVisible ? await describeGrants(db, companyId, eq(pageGrants.pageId, parent.id)) : [], extra, entriesVisible, workspaceAccess: false };
     }
     parentId = parent.parentId;
   }
-  if (parentId) return { source: "Unavailable inheritance source", grants: [], entriesVisible: false, workspaceAccess: false };
+  if (parentId) return { source: "Unavailable inheritance source", grants: [], extra, entriesVisible: false, workspaceAccess: false };
   const entries = page.spaceId ? await describeGrants(db, companyId, eq(pageGrants.spaceId, page.spaceId)) : [];
   const entriesVisible = revealEntries && await spaceRole(db, companyId, userId, page.spaceId) === "editor";
-  return { source: entries.length ? "People chosen earlier" : "Workspace", grants: entriesVisible ? entries : [], entriesVisible, workspaceAccess: entries.length === 0 };
+  return { source: entries.length ? "People chosen earlier" : "Workspace", grants: entriesVisible ? entries : [], extra, entriesVisible, workspaceAccess: entries.length === 0 };
 }
 
-type Context = { db: Database; origin: string; uploadDir: string; databaseUploads: boolean; request: Request; method: string; companyId: string; userId: string; admin: boolean; parts: string[]; secret: string };
+type Context = { db: Database; origin: string; uploadDir: string; databaseUploads: boolean; request: Request; method: string; companyId: string; userId: string; admin: boolean; guest: boolean; sender: Sender; parts: string[]; secret: string };
 
 export function createPageRoutes(db: Database, uploadDir: string, mail: MailProvider, origin: string, databaseUploads: boolean, secret: string) {
   return async function route(request: Request, method: string, companyId: string, resource: string, userId: string): Promise<Response | null> {
     const parts = resource.split("/");
     const head = parts[0];
     if (!["pages", "favorites", "recent", "home", "attachments", "notifications", "search", "tags", "templates", "review-due"].includes(head)) return null;
-    const [membership] = await db.select({ role: memberships.role }).from(memberships)
-      .where(and(eq(memberships.companyId, companyId), eq(memberships.userId, userId), eq(memberships.status, "active")));
+    const membership = await activeMember(db, companyId, userId);
     if (!membership) return notFound(head === "attachments" ? "File" : "Page");
-    const context: Context = { db, origin, uploadDir, databaseUploads, request, method, companyId, userId, admin: membership.role === "admin", parts, secret };
+    const guest = membership.role === "guest";
+    if (guest && !guestMay(method, parts)) return fail(403, "Guests can’t do this.");
+    const context: Context = { db, origin, uploadDir, databaseUploads, request, method, companyId, userId, admin: membership.role === "admin", guest, sender: { mail, origin, secret }, parts, secret };
     if (head === "favorites") return favorites(context);
     if (head === "recent" && parts.length === 1 && method === "GET") return recent(context);
     if (head === "home" && parts.length === 1 && method === "GET") return home(context);
@@ -264,6 +270,8 @@ async function pageRoute(context: Context): Promise<Response> {
   if (action === "move-impact" && parts.length === 3 && method === "POST") return move(context, pageId, true);
   if (action === "archive" && parts.length === 3 && method === "POST") return archive(context, pageId);
   if (action === "restore" && parts.length === 3 && method === "POST") return restore(context, pageId);
+  if (action === "share") return shareRoute(context, pageId, context.sender);
+  if (action === "grants-impact" && parts.length === 3 && method === "POST") return pageGrantRoute(context, pageId, true);
   if (action === "grants" && parts.length === 3 && (method === "GET" || method === "PUT")) return pageGrantRoute(context, pageId);
   if (action === "attachments" && parts.length === 3 && method === "POST") return upload(context, pageId);
   return notFound();
@@ -332,7 +340,7 @@ async function publicSnapshotRoute(context: Context, pageId: string) {
 
 // Sidebar tree: only pages the caller can view. A visible page under a hidden parent is shown at the top level,
 // so restricted pages never appear, not even as titles or placeholders.
-async function tree({ db, companyId, userId }: Context) {
+async function tree({ db, companyId, userId, guest }: Context) {
   const roles = await visibleRoles(db, companyId, userId);
   const rows = await db.select({ id: pages.id, parentId: pages.parentId, title: pages.title, icon: pages.icon, slug: pages.slug, position: pages.position, inherits: pages.inherits, updatedAt: pages.updatedAt })
     .from(pages).where(and(eq(pages.companyId, companyId), isNull(pages.archivedAt))).orderBy(asc(pages.position), asc(pages.createdAt));
@@ -340,7 +348,7 @@ async function tree({ db, companyId, userId }: Context) {
     .map(row => {
       // Its place among the pages around it belongs to people who can open the page above.
       const outside = !!row.parentId && !roles.has(row.parentId);
-      return { ...row, parentId: outside ? null : row.parentId, ...outside ? { outside } : {}, role: roles.get(row.id)! };
+      return { ...row, parentId: outside ? null : row.parentId, ...outside && !guest ? { outside } : {}, ...guest ? { position: 0 } : {}, role: roles.get(row.id)! };
     });
   return json({ pages: visible });
 }
@@ -352,10 +360,11 @@ async function discard({ db, companyId, userId }: Context, pageId: string) {
     await lockSharing(tx, companyId);
     const [page] = await tx.select().from(pages).where(and(eq(pages.companyId, companyId), eq(pages.id, pageId), eq(pages.ownerId, userId))).for("update");
     if (!page || page.title || page.icon || page.revision !== 1 || page.archivedAt || !page.inherits || page.reviewIntervalDays || page.searchText || !Array.isArray(page.content) || page.content.length) return false;
+    if (await effectiveRole(tx, companyId, userId, pageId) !== "editor") return false;
     const [revision] = await tx.select({ authorId: pageRevisions.authorId }).from(pageRevisions).where(and(eq(pageRevisions.companyId, companyId), eq(pageRevisions.pageId, pageId)));
     if (revision?.authorId !== userId) return false;
-    const holds = async (table: typeof attachments | typeof commentThreads | typeof pageGrants | typeof pageTags | typeof publicPageSnapshots) => (await tx.select({ id: table.pageId }).from(table).where(and(eq(table.companyId, companyId), eq(table.pageId, pageId))).limit(1)).length > 0;
-    for (const table of [attachments, commentThreads, pageGrants, pageTags, publicPageSnapshots]) if (await holds(table)) return false;
+    const holds = async (table: typeof attachments | typeof commentThreads | typeof pageGrants | typeof pageTags | typeof publicPageSnapshots | typeof pageInvitations) => (await tx.select({ id: table.pageId }).from(table).where(and(eq(table.companyId, companyId), eq(table.pageId, pageId))).limit(1)).length > 0;
+    for (const table of [attachments, commentThreads, pageGrants, pageInvitations, pageTags, publicPageSnapshots]) if (await holds(table)) return false;
     if ((await tx.select({ id: pages.id }).from(pages).where(and(eq(pages.companyId, companyId), eq(pages.parentId, pageId))).limit(1)).length) return false;
     await tx.delete(pages).where(and(eq(pages.companyId, companyId), eq(pages.id, pageId)));
     await audit(tx, companyId, userId, "page.discarded", pageId);
@@ -698,7 +707,9 @@ async function duplicate({ db, origin, companyId, userId }: Context, pageId: str
       await syncLinks(tx, companyId, copyId, original.content, origin);
       if (!original.inherits) {
         const grants = await tx.select().from(pageGrants).where(and(eq(pageGrants.companyId, companyId), eq(pageGrants.pageId, id)));
-        const copied = grants.filter(grant => !(grant.principalType === "user" && grant.principalId === userId))
+        // A copy is not shared with guests: whoever makes it decides that anew.
+        const guests = new Set((await tx.select({ id: memberships.userId }).from(memberships).where(and(eq(memberships.companyId, companyId), eq(memberships.status, "guest")))).map(row => row.id));
+        const copied = grants.filter(grant => !(grant.principalType === "user" && guests.has(grant.principalId)) && !(grant.principalType === "user" && grant.principalId === userId))
           .map(grant => ({ id: randomUUID(), companyId, pageId: copyId, principalType: grant.principalType, principalId: grant.principalId, role: grant.role }));
         copied.push({ id: randomUUID(), companyId, pageId: copyId, principalType: "user", principalId: userId, role: "editor" });
         await tx.insert(pageGrants).values(copied);
@@ -732,7 +743,7 @@ async function move({ db, request, companyId, userId }: Context, pageId: string,
       if (check.reason.includes("not found")) fail(404, check.reason);
       fail(check.reason.startsWith("A page cannot") ? 409 : 403, check.reason);
     }
-    const impact = await moveImpact(tx, companyId, pageId, { parentId, spaceId });
+    const impact = await accessImpact(tx, companyId, pageId, { parentId, spaceId });
     if (preview) return impact;
     if ((impact.changed && body.accessAcknowledgement !== impact.token) || (body.accessAcknowledgement !== undefined && body.accessAcknowledgement !== impact.token)) fail(409, "Access has changed. Review the move impact and explicitly confirm before moving.");
     await tx.update(pages).set({ parentId, spaceId, updatedAt: new Date() }).where(and(eq(pages.companyId, companyId), eq(pages.id, pageId)));
@@ -772,17 +783,19 @@ async function archive({ db, companyId, userId }: Context, pageId: string) {
 }
 
 // What a page without settings of its own follows: the nearest page above with a list of people, or what the page at the top has.
-async function followed(db: Db, companyId: string, parentId: string | null): Promise<{ inherits: boolean; spaceId: string | null; from: string | null }> {
-  const seen = new Set<string>();
+// `from` names the pages on the way whose people count.
+async function followed(db: Db, companyId: string, parentId: string | null): Promise<{ inherits: boolean; spaceId: string | null; from: string[] }> {
+  const seen = new Set<string>(), from: string[] = [];
   while (parentId && !seen.has(parentId) && seen.size < maxDepth) {
     seen.add(parentId);
     const [parent] = await db.select({ id: pages.id, parentId: pages.parentId, spaceId: pages.spaceId, inherits: pages.inherits }).from(pages).where(and(eq(pages.companyId, companyId), eq(pages.id, parentId)));
     if (!parent) break;
-    if (!parent.inherits) return { inherits: false, spaceId: null, from: parent.id };
-    if (!parent.parentId) return { inherits: true, spaceId: parent.spaceId, from: null };
+    from.push(parent.id);
+    if (!parent.inherits) return { inherits: false, spaceId: null, from };
+    if (!parent.parentId) return { inherits: true, spaceId: parent.spaceId, from };
     parentId = parent.parentId;
   }
-  return { inherits: false, spaceId: null, from: null };
+  return { inherits: false, spaceId: null, from: [] };
 }
 
 // Restores the whole archived subtree. If its old parent is gone or still archived, it returns at the top,
@@ -799,10 +812,20 @@ async function restore({ db, companyId, userId }: Context, pageId: string) {
     const [root] = await tx.select({ parentId: pages.parentId, inherits: pages.inherits }).from(pages).where(and(eq(pages.companyId, companyId), eq(pages.id, rootId)));
     const [parent] = root.parentId ? await tx.select({ archivedAt: pages.archivedAt }).from(pages).where(and(eq(pages.companyId, companyId), eq(pages.id, root.parentId))) : [];
     if (root.parentId && (!parent || parent.archivedAt)) {
-      const { inherits, spaceId, from } = root.inherits ? await followed(tx, companyId, root.parentId) : { inherits: false, spaceId: null, from: null };
+      const { inherits, spaceId, from } = root.inherits ? await followed(tx, companyId, root.parentId) : { inherits: false, spaceId: null, from: [] };
       await tx.update(pages).set({ parentId: null, inherits, spaceId, position: await nextPosition(tx, companyId, null) }).where(and(eq(pages.companyId, companyId), eq(pages.id, rootId)));
-      const grants = from ? await tx.select().from(pageGrants).where(and(eq(pageGrants.companyId, companyId), eq(pageGrants.pageId, from))) : [];
-      if (grants.length) await tx.insert(pageGrants).values(grants.map(({ principalType, principalId, role }) => ({ id: randomUUID(), companyId, pageId: rootId, principalType, principalId, role })));
+      if (from.length) {
+        const sources = await tx.select({ id: pages.id, inherits: pages.inherits }).from(pages).where(and(eq(pages.companyId, companyId), inArray(pages.id, from))), follows = new Set(sources.filter(row => row.inherits).map(row => row.id));
+        const own = await tx.select().from(pageGrants).where(and(eq(pageGrants.companyId, companyId), eq(pageGrants.pageId, rootId)));
+        const above = (await tx.select().from(pageGrants).where(and(eq(pageGrants.companyId, companyId), inArray(pageGrants.pageId, from)))).filter(grant => grant.additional || !follows.has(grant.pageId!));
+        const people = new Map<string, GrantInput>();
+        for (const { principalType, principalId, role } of [...own, ...above]) {
+          const key = `${principalType}:${principalId}`, known = people.get(key);
+          if (!known || rank[role] > rank[known.role]) people.set(key, { principalType, principalId, role });
+        }
+        await tx.delete(pageGrants).where(and(eq(pageGrants.companyId, companyId), eq(pageGrants.pageId, rootId)));
+        if (people.size) await tx.insert(pageGrants).values([...people.values()].map(grant => ({ id: randomUUID(), companyId, pageId: rootId, ...grant, additional: inherits })));
+      }
     }
     await audit(tx, companyId, userId, "page.restored", rootId);
     await recordActivity(tx, companyId, rootId, userId, "restored");
@@ -820,24 +843,28 @@ async function trash({ db, companyId, userId }: Context) {
   return json({ pages: allowed });
 }
 
-// Page sharing: effective page editors only. `inherits: true` drops the page's own grants and follows its parent again.
+// Page sharing: effective page editors only. With `inherits: true` the page follows its parent, and `grants` are people added to that.
+// `preview` only answers who would gain and lose access.
 const accessSign = (inherits: boolean, grants: { principalType: string; principalId: string; role: string }[]) =>
   createHash("sha256").update(JSON.stringify([inherits, grants.map(grant => [grant.principalType, grant.principalId, grant.role].join(" ")).sort()])).digest("hex").slice(0, 24);
-async function pageGrantRoute({ db, request, method, companyId, userId }: Context, pageId: string) {
+async function pageGrantRoute({ db, request, method, companyId, userId }: Context, pageId: string, preview = false) {
   if (method === "GET") {
     const { page, role } = await pageFor(db, companyId, userId, pageId, "viewer");
     const canManage = role === "editor";
     const membership = await activeMember(db, companyId, userId);
     const own = canManage ? await describeGrants(db, companyId, eq(pageGrants.pageId, pageId)) : [];
-    return json({ inherits: page.inherits, role, workspaceRole: membership?.role, canManage, grants: own, ...canManage ? { sign: accessSign(page.inherits, own) } : {}, inherited: await inheritedAccess(db, companyId, userId, page, canManage) });
+    return json({ inherits: page.inherits, role, workspaceRole: membership?.role, canManage, grants: own, ...canManage ? { sign: accessSign(page.inherits, own), invited: await invitedTo(db, companyId, pageId) } : {}, inherited: await inheritedAccess(db, companyId, userId, page, canManage) });
   }
   const body = await bodyOf(request);
   if (typeof body.inherits !== "boolean") fail(400, "inherits must be true or false.");
+  const inherits = body.inherits as boolean;
   await pageFor(db, companyId, userId, pageId, "editor");
+  if (preview) return json(await accessImpact(db, companyId, pageId, { inherits, grants: await grantList(db, companyId, inherits ? body.grants ?? [] : body.grants, eq(pageGrants.pageId, pageId)) }));
   await db.transaction(async tx => {
     await lockSharing(tx, companyId);
     await pageFor(tx, companyId, userId, pageId, "editor");
-    const grants = body.inherits ? [] : await grantList(tx, companyId, body.grants, eq(pageGrants.pageId, pageId));
+    // With `inherits` the list names people in addition to those who can open it anyway.
+    const grants = await grantList(tx, companyId, inherits ? body.grants ?? [] : body.grants, eq(pageGrants.pageId, pageId));
     const before = await tx.select({ principalType: pageGrants.principalType, principalId: pageGrants.principalId, role: pageGrants.role }).from(pageGrants)
       .where(and(eq(pageGrants.companyId, companyId), eq(pageGrants.pageId, pageId)));
     // `seen` is what the person had in front of them. If somebody else saved in between, nobody's choice is overwritten unseen.
@@ -846,8 +873,8 @@ async function pageGrantRoute({ db, request, method, companyId, userId }: Contex
       if (body.seen !== accessSign(now.inherits, before)) fail(409, "Somebody else changed who can open this page in the meantime. Here is how it is now.");
     }
     await tx.delete(pageGrants).where(and(eq(pageGrants.companyId, companyId), eq(pageGrants.pageId, pageId)));
-    if (grants.length) await tx.insert(pageGrants).values(grants.map(grant => ({ id: randomUUID(), companyId, pageId, ...grant })));
-    await tx.update(pages).set({ inherits: body.inherits as boolean }).where(and(eq(pages.companyId, companyId), eq(pages.id, pageId)));
+    if (grants.length) await tx.insert(pageGrants).values(grants.map(grant => ({ id: randomUUID(), companyId, pageId, ...grant, additional: inherits })));
+    await tx.update(pages).set({ inherits }).where(and(eq(pages.companyId, companyId), eq(pages.id, pageId)));
     if (await effectiveRole(tx, companyId, userId, pageId) !== "editor" && body.confirmSelfLockout !== true) fail(409, "These settings remove your edit access. Confirm self-lockout to save; you may be unable to undo this change.");
     await audit(tx, companyId, userId, "page.grants_changed", pageId);
     await recordActivity(tx, companyId, pageId, userId, "access_changed");

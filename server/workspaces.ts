@@ -1,10 +1,10 @@
 import { createHash, randomUUID } from "node:crypto";
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, isNull, sql } from "drizzle-orm";
 import type { Database } from "./database.ts";
 import { auditEvents, companies, memberships, notifications, pages, user } from "./schema.ts";
 import { fail } from "./http.ts";
 import { uuidPattern } from "./access.ts";
-import { effectiveRole, visibleRoles } from "./permissions.ts";
+import { effectiveRole, inWorkspace, visibleRoles, type Standing } from "./permissions.ts";
 import { logoPath, readPicture } from "./pictures.ts";
 import { preferencesOf } from "./preferences.ts";
 
@@ -14,10 +14,12 @@ export const maxCreatedWorkspaces = 20;
 /** Who may add a workspace: people who are an admin somewhere. This is the only place that decides it. */
 export const mayCreateWorkspace = (roles: readonly string[]) => roles.includes("admin");
 
-const activeOf = (userId: string) => and(eq(memberships.userId, userId), eq(memberships.status, "active"));
+const activeOf = (userId: string) => and(eq(memberships.userId, userId), inWorkspace);
+
+const standing = sql<Standing>`case when ${memberships.status} = 'guest' then 'guest' else ${memberships.role} end`;
 
 export async function workspacesOf(db: Database, userId: string) {
-  const rows = await db.select({ companyId: companies.companyId, name: companies.name, logoKey: companies.logoKey, role: memberships.role }).from(memberships)
+  const rows = await db.select({ companyId: companies.companyId, name: companies.name, logoKey: companies.logoKey, role: standing }).from(memberships)
     .innerJoin(companies, eq(companies.companyId, memberships.companyId)).where(activeOf(userId)).orderBy(memberships.createdAt, companies.companyId);
   return rows.map(({ logoKey, ...company }) => ({ ...company, logo: logoPath(logoKey) }));
 }
@@ -31,7 +33,7 @@ export async function createWorkspace(db: Database, userId: string, input: { req
   const logo = readPicture(input.logo ?? null);
   return db.transaction(async tx => {
     await tx.select({ id: user.id }).from(user).where(eq(user.id, userId)).for("update");
-    const mine = await tx.select({ companyId: memberships.companyId, role: memberships.role, name: companies.name }).from(memberships)
+    const mine = await tx.select({ companyId: memberships.companyId, role: standing, name: companies.name }).from(memberships)
       .innerJoin(companies, eq(companies.companyId, memberships.companyId)).where(activeOf(userId));
     if (mine.some(item => item.companyId === companyId)) return { companyId };
     if (!mayCreateWorkspace(mine.map(item => item.role))) return fail(403, "Only people who are an admin of a workspace can create another one.");

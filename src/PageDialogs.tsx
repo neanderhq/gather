@@ -7,9 +7,9 @@ import { Label } from "@/components/ui/label";
 import { PendingLabel } from "./house/motion";
 import { Problem, SearchSelect } from "./controls";
 import { errorMessage, pageTitle } from "./shell";
-import type { PagesApi, TreePage } from "./pagesApi";
+import type { AccessImpact, PagesApi, TreePage } from "./pagesApi";
 import { PageIcon } from "./page-icon";
-import { moveNeedsReview } from "./sharingModel";
+import { impactWords, moveNeedsReview } from "./sharingModel";
 
 const atTop = { value: "top", label: "Top of the workspace" };
 /** The names of the pages above a page, from the top down, as far as this person can open them. */
@@ -29,7 +29,7 @@ export function pageOptions(pages: TreePage[], all: TreePage[]) {
 
 export function MoveDialog({ api, page, pages, anywhere, blocked, close, onMoved }: { api: PagesApi; page: TreePage; pages: TreePage[]; /** Viewers write only below pages somebody opened for them. */ anywhere: boolean; blocked: Set<string>; close: () => void; onMoved: (parentId: string | null) => Promise<void> }) {
   const [parent, setParent] = useState(page.parentId ?? (page.outside || !anywhere ? "" : "top")), [busy, setBusy] = useState(false), [error, setError] = useState("");
-  const [preview, setPreview] = useState<{ changed: boolean; token: string } | null>(null), [agreed, setAgreed] = useState(false);
+  const [preview, setPreview] = useState<AccessImpact | null>(null), [agreed, setAgreed] = useState(false);
   useEffect(() => { setPreview(null); setAgreed(false); setError(""); }, [parent]);
   const parents = pages.filter(item => item.role === "editor" && !blocked.has(item.id));
   async function submit(event: FormEvent) {
@@ -46,7 +46,7 @@ export function MoveDialog({ api, page, pages, anywhere, blocked, close, onMoved
     <DialogHeader><DialogTitle>Move “{pageTitle(page.title)}”</DialogTitle><DialogDescription>Its subpages move with it.</DialogDescription></DialogHeader>
     <form className="grid gap-4" onSubmit={submit}>
       <div className="grid gap-2"><Label htmlFor="move-parent">Place under</Label><SearchSelect id="move-parent" label="Place under" noun="pages" className="w-full" value={parent} disabled={busy} options={[...anywhere ? [atTop] : [], ...pageOptions(parents, pages)]} onChange={setParent}/></div>
-      {preview?.changed && <label className="flex items-start gap-3 text-sm"><Checkbox className="mt-0.5" checked={agreed} disabled={busy} onCheckedChange={value => setAgreed(value === true)}/><span>Other people will be able to open this page there, or some lose access. That is what I want.</span></label>}
+      {preview?.changed && <label className="flex items-start gap-3 text-sm"><Checkbox className="mt-0.5" checked={agreed} disabled={busy} onCheckedChange={value => setAgreed(value === true)}/><span>{impactWords(preview)} That is what I want.</span></label>}
       {error && <Problem>{error}</Problem>}
       <DialogFooter><Button type="button" variant="outline" disabled={busy} onClick={close}>Cancel</Button><Button type="submit" disabled={busy || !parent || (preview?.changed && !agreed)} aria-busy={busy}><PendingLabel busy={busy} label="Move" pending="Moving…"/></Button></DialogFooter>
     </form>

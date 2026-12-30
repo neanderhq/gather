@@ -67,7 +67,7 @@ export const dayTime = (value: string | Date) => `${day(value)}, ${new Date(valu
 export const pickedDay = (value: string) => new Date(`${value}T00:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
 
 export const errorMessage = (error: unknown) => error instanceof Error ? error.message : "Something went wrong. Please try again.";
-export const roleLabel = (role: WorkspaceRole) => role === "admin" ? "Admin" : role === "editor" ? "Editor" : "Viewer";
+export const roleLabel = (role: WorkspaceRole) => role === "admin" ? "Admin" : role === "editor" ? "Editor" : role === "guest" ? "Guest" : "Viewer";
 export const pageTitle = (title: string | null | undefined) => title?.trim() || "Untitled";
 
 export async function copyText(value: string) {

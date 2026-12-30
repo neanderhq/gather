@@ -4,6 +4,7 @@ import { createAuthEndpoint } from "better-auth/api";
 import { setSessionCookie } from "better-auth/cookies";
 import { and, eq } from "drizzle-orm";
 import * as schema from "./schema.ts";
+import { inWorkspace } from "./permissions.ts";
 import type { Database, Transaction } from "./database.ts";
 import type { MailProvider } from "./mail.ts";
 
@@ -39,7 +40,7 @@ export function createAuth(db: Database | Transaction, options: { origin: string
     }],
     databaseHooks: {
       session: { create: { async before(value) {
-        const [membership] = await db.select().from(schema.memberships).where(and(eq(schema.memberships.userId, value.userId), eq(schema.memberships.status, "active"))).limit(1);
+        const [membership] = await db.select().from(schema.memberships).where(and(eq(schema.memberships.userId, value.userId), inWorkspace)).limit(1);
         if (!membership) throw new APIError("FORBIDDEN", { message: "Your workspace access has been deactivated. Contact an administrator." });
         return { data: value };
       } } },

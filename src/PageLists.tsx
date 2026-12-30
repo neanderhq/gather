@@ -150,7 +150,7 @@ export function SearchView({ api, members, pages, address }: { api: CollabApi; m
   </>;
 }
 
-export function ReviewDueView({ api, pages: tree, userId, role }: { api: CollabApi; pages: TreePage[]; userId: string; role?: "admin" | "editor" | "viewer" }) {
+export function ReviewDueView({ api, pages: tree, userId, role }: { api: CollabApi; pages: TreePage[]; userId: string; role?: "admin" | "editor" | "viewer" | "guest" }) {
   const [mine, setMine] = useState("all"), [rows, setRows] = useRows<ReviewDuePage>(api), [error, setError] = useState(""), [busy, setBusy] = useState(""), [attempt, setAttempt] = useState(0), [query, setQuery] = useState(""), [offset, setOffset] = useState(0);
   useEffect(() => { let active = true; setError(""); api.reviewDue().then(value => { if (active) setRows(value.pages); }).catch(failure => { if (active) setError(errorMessage(failure)); }); return () => { active = false; }; }, [api, attempt]);
   async function mark(page: ReviewDuePage) {
