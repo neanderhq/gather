@@ -25,10 +25,10 @@ export const makeRoom = "pw:make-room";
 
 /** What happened lately, over the page the person is on. The page behind keeps its place and its text.
  *  `leave` closes it; with an address the app goes there, in the same step of the browser's history. */
-export function NotificationsDrawer({ api, feed, open, leave }: { api: CollabApi; feed: NotificationFeed; open: boolean; leave: (path?: string) => void }) {
+export function NotificationsDrawer({ api, feed, open, leave }: { api: CollabApi; feed: NotificationFeed; open: boolean; leave: (path?: string, elsewhere?: boolean) => void }) {
   const nav = useNav(), { notifications, unread, busy, error } = useSyncExternalStore(feed.subscribe, feed.getSnapshot);
-  const [show, setShow] = useState("all"), [shown, setShown] = useState(STEP), going = useRef(false), body = useRef<HTMLDivElement>(null);
-  useEffect(() => { if (open) { going.current = false; setShow("all"); setShown(STEP); void feed.refresh(); } }, [open, feed]);
+  const [show, setShow] = useState("all"), [shown, setShown] = useState(STEP), going = useRef(false), elsewhere = useRef(false), body = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (open) { going.current = false; elsewhere.current = false; setShow("all"); setShown(STEP); void feed.refresh(); } }, [open, feed]);
   const beside = useSyncExternalStore(onBeside, () => matchMedia(besideWindow).matches), frame = useRef<HTMLDivElement>(null);
   const covers = (panel: Element | null) => !!panel && !!frame.current && panel.getBoundingClientRect().left < frame.current.offsetLeft + frame.current.offsetWidth;
   const entry = `a[href="${CSS.escape(nav.href("/inbox"))}"]`;
@@ -37,13 +37,13 @@ export function NotificationsDrawer({ api, feed, open, leave }: { api: CollabApi
   const read = (item: Notification) => { if (!item.readAt) void feed.mutate(() => api.markNotificationRead(item.id)); };
   const again = (item: Notification) => void feed.mutate(async () => { const result = await api.retryNotificationEmail(item.id); toast(result.ok ? "Email sent." : result.emailError ?? "The email could not be sent.", { problem: !result.ok }); });
   const follow = (path: string) => { going.current = true; leave(path); };
-  return <Dialog modal={!beside} open={open} onOpenChange={next => { if (!next) leave(); }}>
+  return <Dialog modal={!beside} open={open} onOpenChange={next => { if (!next) leave(undefined, elsewhere.current); }}>
     <DialogContent ref={frame} data-beside={beside ? "" : undefined} data-drawer="form" data-news-drawer="" data-motion="drawer" aria-describedby={undefined}
       onPointerDownOutside={event => {
         if (!beside) return;
         // This runs after the click has done its own work. The entry closes it by itself, folding the side panel only moves it, and messages lie above everything.
         if ((event.target as Element).closest(`${entry}, [data-ui="rail-toggle"], [data-ui="toasts"]`)) event.preventDefault();
-        else going.current = true;
+        else { going.current = true; elsewhere.current = !!(event.target as Element).closest('a, button, input, select, textarea, label, summary, [role="button"], [role="option"]'); }
       }}
       onFocusOutside={event => {
         if (!beside) return;

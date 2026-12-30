@@ -170,10 +170,16 @@ test("collab: comments, history, activity and notifications follow page permissi
       assert.deepEqual(listed.messages.map((message: any) => message.body), ["Is 14 days right?", "Following up"]);
       assert.equal(reply.id, listed.messages[1].id, "reply responses identify the persisted message, not the thread");
       notFound(await erin(`${comments}/${thread}/reopen`, "POST"));
-      // Only the author edits; others (even viewers or commenters) cannot. Admins may delete.
+      // Only the author edits; others cannot, not even an admin. The same for deleting.
       assert.equal((await alice(`${comments}/${thread}/messages/${listed.messages[0].id}`, "PATCH", { body: "Changed" })).status, 403);
       ok(await bob(`${comments}/${thread}/messages/${listed.messages[0].id}`, "PATCH", { body: "Is 14 days still right?" }));
-      ok(await alice(`${comments}/${thread}/messages/${listed.messages[1].id}`, "DELETE"));
+      const refused = await alice(`${comments}/${thread}/messages/${listed.messages[1].id}`, "DELETE");
+      assert.deepEqual([refused.status, refused.data.message], [403, "You can only delete your own comments."]);
+      assert.equal((await carol(`${comments}/${thread}/messages/${listed.messages[1].id}`, "DELETE")).status, 403);
+      // An admin can close the conversation instead, and open it again.
+      ok(await alice(`${comments}/${thread}/resolve`, "POST")); ok(await alice(`${comments}/${thread}/reopen`, "POST"));
+      assert.equal(ok(await carol(comments)).threads[0].messages[1].body, "Following up");
+      ok(await bob(`${comments}/${thread}/messages/${listed.messages[1].id}`, "DELETE"));
       const after = ok(await carol(comments)).threads[0].messages;
       assert.equal(after[0].body, "Is 14 days still right?");
       assert.deepEqual([after[1].deleted, after[1].body], [true, ""]);
@@ -376,7 +382,7 @@ test("collab: comments, history, activity and notifications follow page permissi
         editMessage: async (_pageId: string, threadId: string, messageId: string, body: string) => ok(await bob(`${comments}/${threadId}/messages/${messageId}`, "PATCH", { body })),
         deleteMessage: async (_pageId: string, threadId: string, messageId: string) => ok(await bob(`${comments}/${threadId}/messages/${messageId}`, "DELETE")),
       } as unknown as CollabApi;
-      const threadStore = new ServerThreadStore(apiAdapter, policy, new CommentAuth(b.userId, true, false));
+      const threadStore = new ServerThreadStore(apiAdapter, policy, new CommentAuth(b.userId, true));
       const buildEditor = (content: unknown[]) => BlockNoteEditor.create({ initialContent: content as any, extensions: [CommentsExtension({ threadStore, schema: commentSchema, resolveUsers: async ids => ids.map(id => ({ id, username: "Test teammate", avatarUrl: "" })) })] });
       const editor = buildEditor(ok(await alice(`${api}/pages/${policy}`)).page.content);
       editor._tiptapEditor.commands.setTextSelection({ from: 8, to: 14 });
@@ -422,10 +428,17 @@ test("collab: comments, history, activity and notifications follow page permissi
       assert.deepEqual(documentWithAnchors(restoredEditor)[0].commentRanges, mapped[0].commentRanges);
       assert.equal(threadStore.rows.find(row => row.id === thread.id)!.anchorStatus, "attached");
       assert.equal(threadStore.auth.canDeleteThread(thread), false);
+      assert.deepEqual([b.userId, c.userId].map(userId => threadStore.auth.canDeleteComment({ ...thread.comments[0], userId })), [true, false], "Delete is offered on one's own comments only");
+      let sentTwice = 0;
+      const twice = new ServerThreadStore({ ...apiAdapter, reply: async (...input: [string, string, string]) => { sentTwice++; return apiAdapter.reply(...input); } } as CollabApi, policy, new CommentAuth(b.userId, true));
+      await twice.reload();
+      const pressed = { threadId: thread.id, comment: { body: [paragraph("twice", "Pressed twice")] } };
+      const [first, second] = await Promise.all([twice.addComment(pressed), twice.addComment(pressed)]);
+      assert.deepEqual([sentTwice, first.id], [1, second.id], "a double press saves one comment");
       assert.equal(threadStore.auth.canAddReaction(thread.comments[0]), false);
-      assert.equal(new CommentAuth(c.userId, false, false).canCreateThread(), false);
-      assert.equal(new CommentAuth(a.userId, true, false).canDeleteComment(thread.comments[0]), false);
-      assert.equal(new CommentAuth(a.userId, true, true).canDeleteComment(thread.comments[0]), true);
+      assert.equal(new CommentAuth(c.userId, false).canCreateThread(), false);
+      assert.equal(new CommentAuth(a.userId, true).canDeleteComment(thread.comments[0]), false);
+      assert.equal(new CommentAuth(b.userId, true).canDeleteComment(thread.comments[0]), true);
       await assert.rejects(threadStore.deleteThread(), /not supported/);
       await assert.rejects(threadStore.addReaction(), /not supported/);
       await threadStore.deleteComment({ threadId: thread.id, commentId: thread.comments[0].id });

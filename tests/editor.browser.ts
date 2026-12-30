@@ -494,3 +494,25 @@ test("words typed after the title are kept while the editor is still loading", {
     assert.match(JSON.stringify(saved.content), /Second line/);
   });
 });
+
+test("a link pressed while the notifications are open arrives", { timeout: 60_000 }, async () => {
+  await withEditorBrowser(async ({ context, origin, base, primaryViewport, request }) => {
+    const { id: first } = await request(base, "POST", { title: "First page" }), { id: second } = await request(base, "POST", { title: "Second page" });
+    const page: Page = await context.newPage(), wide = primaryViewport.width > 900;
+    const panel = page.getByRole("dialog", { name: "Notifications" });
+    const menu = () => page.locator('[data-ui="menu-button"]').click();
+    const open = async () => { if (!wide) await menu(); await page.locator('a[href*="/inbox"]').locator("visible=true").first().click(); await panel.waitFor(); };
+    const closedOn = async (path: string) => {
+      await page.waitForURL((url: URL) => url.pathname === path); await panel.waitFor({ state: "hidden" });
+      // A step back in the history would arrive a moment later.
+      await page.waitForTimeout(300);
+      assert.deepEqual([new URL(page.url()).pathname, await panel.count()], [path, 0]);
+    };
+    await page.goto(`${origin}/p/${first}`);
+    await page.getByRole("textbox", { name: "Page title", exact: true }).waitFor();
+    for (const close of [() => page.keyboard.press("Escape"), () => page.goBack()]) { await open(); await close(); await closedOn(`/p/${first}`); }
+    await open();
+    if (wide) { await page.locator(`[data-tree-link][href*="${second}"]`).click(); await closedOn(`/p/${second}`); await page.goBack(); await closedOn(`/p/${first}`); }
+    else { await page.getByRole("button", { name: "Notification settings" }).click(); await closedOn("/settings/profile"); }
+  });
+});

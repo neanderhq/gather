@@ -113,6 +113,18 @@ test("a guest sees the shared page and what is inside it, and nothing else at an
     const said = await get(`${base}/pages/${inside}/comments`, "POST", { body: `Hello @${editor.email} and @blair` });
     assert.equal(said.status, can("commenter") ? 200 : 403);
     if (said.status === 200) assert.deepEqual((await get(`${base}/pages/${inside}/comments`)).data.threads.at(-1).messages[0].mentions, [], "naming somebody does not tell whether they are here");
+    // Only whoever wrote a comment deletes it: the guest not the admin's or the editor's, and they not the guest's. Closing a conversation is for everybody who may comment.
+    const talk = await page("Whose comment", shared), comments = `${base}/pages/${talk}/comments`;
+    for (const author of [admin, editor, ...(said.status === 200 ? [person] : [])]) {
+      const id = (await author.request(comments, "POST", { body: "Whose is it" })).data.id, message = `${comments}/${id}/messages/${(await admin.request(comments)).data.threads.find((item: any) => item.id === id).messages[0].id}`;
+      for (const other of [admin, editor, person]) if (other !== author) {
+        assert.equal((await other.request(message, "DELETE")).status, 403, `${role}: somebody else's comment stays`);
+        const may = other !== person || can("commenter");
+        for (const step of ["resolve", "reopen"]) assert.equal((await other.request(`${comments}/${id}/${step}`, "POST", {})).status, may ? 200 : 403);
+      }
+      assert.equal((await author.request(message, "DELETE")).status, 200);
+    }
+    await admin.request(`${base}/pages/${talk}/archive`, "POST", {});
     // Taken back, so the next guest reads only what others wrote.
     if (said.status === 200) { const message = (await get(`${base}/pages/${inside}/comments`)).data.threads.at(-1).messages[0].id; assert.equal((await get(`${base}/pages/${inside}/comments/${said.data.id}/messages/${message}`, "DELETE")).status, 200); }
     const made = await get(`${base}/pages`, "POST", { title: "Made by a guest", parentId: shared });

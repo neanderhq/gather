@@ -122,14 +122,14 @@ const useDark = () => useSyncExternalStore(onTheme, () => document.documentEleme
 export default function PageEditor({ content, editable, label, onChange, comments, uploadFile, outline = false, takeEarly }: {
   content: Block[]; editable: boolean; label: string;
   onChange?: (document: Block[]) => void;
-  comments?: { api: CollabApi; pageId: string; userId: string; canComment: boolean; isAdmin: boolean; prepare: () => Promise<void>; onCreated: () => void; onOpenCount?: (count: number) => void };
+  comments?: { api: CollabApi; pageId: string; userId: string; canComment: boolean; prepare: () => Promise<void>; onCreated: () => void; onOpenCount?: (count: number) => void };
   uploadFile?: (file: File) => Promise<string>;
   outline?: boolean;
   /** What was typed before the editor was there, and whether the keyboard is still in it. */
   takeEarly?: () => { text: string; focused: boolean } | null;
 }) {
   const current = useRef({ onChange, comments, takeEarly }); current.current = { onChange, comments, takeEarly };
-  const [ready, setReady] = useState(!comments), [error, setError] = useState(""), [attempt, setAttempt] = useState(0);
+  const [ready, setReady] = useState(!comments), [error, setError] = useState(""), [saving, setSaving] = useState(false), [attempt, setAttempt] = useState(0);
   const hydrating = useRef(false);
   const [headings, setHeadings] = useState(() => pageHeadings(content));
   const [pasteHint, setPasteHint] = useState("");
@@ -141,7 +141,7 @@ export default function PageEditor({ content, editable, label, onChange, comment
     // of its options belongs to that draft, rather than an outside click.
     outsidePress: (event: MouseEvent) => !event.composedPath().some(element => element instanceof HTMLElement && element.classList.contains("pw-inline-mention-options") && element.dataset.pageId === comments?.pageId),
   } }), [comments?.pageId]);
-  const store = useMemo(() => comments ? new ServerThreadStore(comments.api, comments.pageId, new CommentAuth(comments.userId, comments.canComment, comments.isAdmin)) : undefined, [comments?.api, comments?.pageId, comments?.userId]);
+  const store = useMemo(() => comments ? new ServerThreadStore(comments.api, comments.pageId, new CommentAuth(comments.userId, comments.canComment)) : undefined, [comments?.api, comments?.pageId, comments?.userId]);
   if (store) (store.auth as CommentAuth).writable = !!comments?.canComment;
   const editor = useCreateBlockNote({ schema, domAttributes: { editor: { "aria-label": label } }, initialContent: content.length ? content as unknown as Partial[] : undefined, uploadFile: editable ? uploadFile : undefined,
     pasteHandler: ({ editor, event, defaultPasteHandler }) => {
@@ -158,6 +158,7 @@ export default function PageEditor({ content, editable, label, onChange, comment
       return pendingSelection.current.anchor();
     };
     store.onError = failure => setError(failure instanceof Error ? failure.message : "Could not save the comment. Your draft is still open.");
+    store.onSaving = setSaving;
     store.addThreadToDocument = async ({ threadId }) => {
       const range = pendingSelection.current?.range(); pendingSelection.current = null;
       if (range && range.from < range.to) editor.transact(transaction => {
@@ -229,7 +230,7 @@ export default function PageEditor({ content, editable, label, onChange, comment
     element.addEventListener("click", open); element.addEventListener("keydown", open);
     return () => { observer.disconnect(); element.removeEventListener("click", open); element.removeEventListener("keydown", open); files().forEach(file => { file.removeAttribute("role"); file.removeAttribute("tabindex"); }); };
   }, [editor, editable, ready]);
-  return <div ref={root} className="pw-editor" aria-label={label}
+  return <div ref={root} className="pw-editor" data-saving-comment={saving || undefined} aria-label={label}
     onKeyDown={() => { if (pasteHint) setPasteHint(""); }}
     onBlur={event => { if (pasteHint && !event.currentTarget.contains(event.relatedTarget)) setPasteHint(""); }}>
     {outline && <PageOutline headings={headings} onJump={id => {

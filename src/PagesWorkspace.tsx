@@ -123,9 +123,11 @@ export function PagesWorkspace({ identity, company, several, missing, menu, addr
   // Notifications lie over the page as a step of their own in the browser's history, so Back closes them. The page can be scrolled meanwhile, so closing does not put its old place back. Their old address, also in emails, opens them over Home.
   const [notices, setNotices] = useState(() => !!(window.history.state as { notices?: boolean } | null)?.notices);
   const showNotices = () => { if (!window.history.state?.notices) { window.history.scrollRestoration = "manual"; window.history.pushState({ ...window.history.state, notices: true }, "", window.location.href); } setNotices(true); };
-  const leaveNotices = (path?: string) => {
+  // `elsewhere`: something else was pressed. Going back in the history would arrive after it and could undo a page that opens because of it.
+  const leaveNotices = (path?: string, elsewhere = false) => {
     const to = path && href(path);
     if (to && to !== window.location.pathname + window.location.search) { setNotices(false); navigate(to, { replace: true }); window.scrollTo(0, 0); }
+    else if (elsewhere && window.history.state?.notices) { window.history.scrollRestoration = "auto"; window.history.replaceState({ ...window.history.state, notices: undefined }, ""); setNotices(false); }
     else if (window.history.state?.notices) window.history.back();
     else setNotices(false);
   };

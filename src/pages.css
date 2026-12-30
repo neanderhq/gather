@@ -220,6 +220,16 @@ a[data-news]:focus-visible::after { outline: 2px solid var(--ring); outline-offs
 .pw-editor [data-slot="card"]:has(> .bn-comment-editor) { gap: 8px; width: 300px; padding: 12px; }
 .pw-editor .bn-thread { gap: 0; padding: 0; }
 .pw-editor :is(.bn-thread-comments, .bn-thread-composer) { padding: 12px 16px; }
+/* Saving a comment looks the same everywhere: beside the text and in the side panel. */
+.pw-editor .bn-comment-actions { border-color: var(--border); box-shadow: none; }
+.pw-editor .bn-comment-actions-wrapper { display: flex; justify-content: flex-end; }
+.pw-editor .bn-comment-actions-wrapper .bn-comment-actions { flex-direction: row-reverse; gap: 8px; padding: 0; border: 0; background: none; }
+body :is(.pw-editor .bn-comment-actions-wrapper, .pw-panel-form) :is(.group\/button, [data-slot="button"]) { height: 28px; min-height: 0; padding: 0 10px; border: 0; border-radius: 6px; background: transparent; color: var(--foreground); box-shadow: none; font-size: 13px; font-weight: 500; }
+body :is(.pw-editor .bn-comment-actions-wrapper, .pw-panel-form) :is(.group\/button, [data-slot="button"]):hover { background: var(--accent); }
+body :is(.pw-editor .bn-comment-actions-wrapper .group\/button:first-child, .pw-panel-form [data-slot="button"][data-send]) { background: var(--foreground); color: var(--background); }
+body :is(.pw-editor .bn-comment-actions-wrapper .group\/button:first-child, .pw-panel-form [data-slot="button"][data-send]):hover { background: color-mix(in srgb, var(--foreground) 88%, var(--background)); color: var(--background); }
+body :is(.pw-editor .bn-comment-actions-wrapper, .pw-panel-form) :is(.group\/button, [data-slot="button"]):focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.pw-editor[data-saving-comment] .bn-comment-actions-wrapper .group\/button { opacity: .5; pointer-events: none; }
 
 /* Two versions side by side. */
 .pw-conflict { display: flex; flex-direction: column; gap: 16px; padding: 24px; border: 1px solid color-mix(in srgb, var(--destructive) 40%, var(--edge)); border-radius: 14px; background: var(--card); }
