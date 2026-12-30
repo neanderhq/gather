@@ -15,7 +15,8 @@ export default function App() {
   const [ended, setEnded] = useState(false), [closed, setClosed] = useState(false), [leaving, setLeaving] = useState<(() => Promise<void>) | null>(null);
   function navigate(destination: string, { replace = false } = {}) {
     if (destination === window.location.pathname + window.location.search) return;
-    window.history[replace ? "replaceState" : "pushState"]({}, "", destination); setAddress(destination);
+    // The open notifications are a step of the history of their own. The next page takes its place.
+    window.history[replace || window.history.state?.notices ? "replaceState" : "pushState"]({}, "", destination); setAddress(destination);
     if (!replace) window.scrollTo(0, 0);
   }
   async function refresh() {

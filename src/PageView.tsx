@@ -15,6 +15,7 @@ import { ConfirmDialog, MoreMenu, Problem, SearchSelect, Status } from "./contro
 import { InitialsAvatar } from "./house/initials-avatar";
 import { PageLoader, PanelEnter } from "./house/motion";
 import { IconPicker } from "./IconPicker";
+import { makeRoom } from "./NotificationsDrawer";
 import { PageIcon } from "./page-icon";
 import { PublicPageDialog } from "./PublicPage";
 import { day, dayTime, EmptyState, LoadingRows, pageTitle, RoundMark, tapIcon } from "./shell";
@@ -162,6 +163,8 @@ function PageDocument({ api, collab, members, userId, isAdmin, guest, initialThr
     const address = new URL(window.location.href);
     if (address.searchParams.has("thread")) { address.searchParams.delete("thread"); history.replaceState(history.state, "", address); }
   }
+  const putAway = useRef(() => {}); putAway.current = () => { if (panel) { closePanel(); fromPanel.current = null; } };
+  useEffect(() => { const make = () => putAway.current(); window.addEventListener(makeRoom, make); return () => window.removeEventListener(makeRoom, make); }, []);
   // The keyboard goes back to the button the panel came from, or to the menu it was chosen in.
   useEffect(() => {
     if (panel || !fromPanel.current) return;

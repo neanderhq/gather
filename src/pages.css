@@ -152,9 +152,21 @@ body [data-ui="breadcrumbs"] [data-crumb-words] { min-width: 0; overflow: hidden
 .bn-side-menu :is(button, [role="button"]):is(:hover, :focus-visible) { color: var(--foreground); background: var(--muted); }
 .bn-side-menu svg { width: 16px; height: 16px; }
 
-/* Notifications: a narrow drawer over the page, its rows from edge to edge. */
-:is([data-slot="dialog-content"][data-drawer]):is([data-news-drawer], .pw-side-drawer) { width: min(calc(100vw - 24px), 400px); translate: 0 0; }
-@media (max-width: 640px) { :is([data-slot="dialog-content"][data-drawer]):is([data-news-drawer], .pw-side-drawer) { width: 100vw; } }
+/* Notifications: beside the side panel, where their entry is, and over the whole screen where that panel is a menu. Rows go from edge to edge. */
+[data-slot="dialog-content"][data-drawer]:is([data-news-drawer], .pw-side-drawer) { translate: 0 0; }
+[data-slot="dialog-content"][data-drawer].pw-side-drawer { width: min(calc(100vw - 24px), 400px); }
+@media (max-width: 640px) { [data-slot="dialog-content"][data-drawer].pw-side-drawer { width: 100vw; } }
+@media (max-width: 900px) { body [data-slot="dialog-content"][data-drawer][data-news-drawer] { inset: 0; width: 100vw; border: 0; border-radius: 0; } }
+@media (min-width: 901px) {
+  body [data-slot="dialog-content"][data-drawer][data-news-drawer] { inset: 12px auto 12px calc(var(--side-width) + 8px); z-index: 40; width: 380px; border: 1px solid var(--border); border-radius: 12px; background: var(--popover); box-shadow: 0 1px 3px rgb(0 0 0 / 6%), 0 12px 32px rgb(0 0 0 / 12%); }
+  body:has([data-app-shell][data-collapsed="true"]) > [data-news-drawer] { --side-width: 76px; }
+  [data-app-sidebar] [data-ui="destination"][aria-expanded="true"] { background: var(--secondary); color: var(--foreground); }
+}
+@media (min-width: 901px) and (prefers-reduced-motion: no-preference) {
+  body [data-slot="dialog-content"][data-news-drawer] { transition: left var(--side-time) var(--side-ease); animation: pw-news-in 180ms var(--motion-out); }
+  body [data-slot="dialog-content"][data-news-drawer][data-state="closed"] { animation: ui-fade-out 120ms ease-in forwards; }
+}
+@keyframes pw-news-in { from { opacity: 0; translate: -8px 0; } }
 [data-news-drawer] :is([data-drawer-head], [data-news-filter]) { padding-left: 20px; }
 [data-news-filter] { flex: none; padding-bottom: 12px; }
 [data-news-drawer] [data-drawer-body] { padding: 0; border-top: 1px solid var(--edge); outline: none; }
