@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { and, eq, isNull, sql } from "drizzle-orm";
+import { and, eq, gt, isNull, sql } from "drizzle-orm";
 import type { Database } from "./database.ts";
 import { auditEvents, companies, memberships, notifications, pages, user } from "./schema.ts";
 import { fail } from "./http.ts";
@@ -9,10 +9,10 @@ import { logoPath, readPicture } from "./pictures.ts";
 import { preferencesOf } from "./preferences.ts";
 
 // Everything about belonging to several workspaces. One person's workspaces are always read from their active memberships.
-export const maxCreatedWorkspaces = 20;
+export const maxCreatedWorkspaces = 20, maxCreatedPerHour = 5;
 
-/** Who may add a workspace: people who are an admin somewhere. This is the only place that decides it. */
-export const mayCreateWorkspace = (roles: readonly string[]) => roles.includes("admin");
+/** Who may add a workspace: every member of one, whatever their role there. Somebody who is only a guest may not. This is the only place that decides it. */
+export const mayCreateWorkspace = (roles: readonly string[]) => roles.some(role => role !== "guest");
 
 const activeOf = (userId: string) => and(eq(memberships.userId, userId), inWorkspace);
 
@@ -36,9 +36,11 @@ export async function createWorkspace(db: Database, userId: string, input: { req
     const mine = await tx.select({ companyId: memberships.companyId, role: standing, name: companies.name }).from(memberships)
       .innerJoin(companies, eq(companies.companyId, memberships.companyId)).where(activeOf(userId));
     if (mine.some(item => item.companyId === companyId)) return { companyId };
-    if (!mayCreateWorkspace(mine.map(item => item.role))) return fail(403, "Only people who are an admin of a workspace can create another one.");
+    if (!mayCreateWorkspace(mine.map(item => item.role))) return fail(403, "Guests can’t create a workspace. Ask to be added to one as a member first.");
     if (mine.some(item => item.name.trim().toLowerCase() === input.name.toLowerCase())) return fail(409, `You already have a workspace called “${input.name}”. Choose another name.`);
-    if (await tx.$count(auditEvents, and(eq(auditEvents.actor, userId), eq(auditEvents.action, "company.created"))) >= maxCreatedWorkspaces) return fail(409, `One person can create up to ${maxCreatedWorkspaces} workspaces.`);
+    const created = and(eq(auditEvents.actor, userId), eq(auditEvents.action, "company.created"));
+    if (await tx.$count(auditEvents, and(created, gt(auditEvents.timestamp, new Date(Date.now() - 3_600_000)))) >= maxCreatedPerHour) return fail(429, `You can create up to ${maxCreatedPerHour} workspaces in an hour. Please try again later.`);
+    if (await tx.$count(auditEvents, created) >= maxCreatedWorkspaces) return fail(409, `One person can create up to ${maxCreatedWorkspaces} workspaces.`);
     await tx.insert(companies).values({ companyId, name: input.name, logoKey: logo.key, logoBase64: logo.base64 });
     await tx.insert(memberships).values({ companyId, userId, role: "admin", status: "active" });
     for (const [action, target] of [["company.created", userId], ["membership.created", `${userId}:admin`]]) await tx.insert(auditEvents).values({ id: randomUUID(), companyId, actor: userId, action, target });
