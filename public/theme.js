@@ -1,0 +1,2 @@
+// Same as themeScript in src/house/theme.ts, as a file because the page only runs its own files.
+(function(){var root=document.documentElement,system=matchMedia("(prefers-color-scheme: dark)");function apply(){var saved=null;try{saved=localStorage.getItem("theme")}catch(e){}root.classList.toggle("dark",saved?saved==="dark":system.matches)}apply();system.addEventListener("change",apply);addEventListener("storage",function(e){if(e.key==="theme")apply()})})()

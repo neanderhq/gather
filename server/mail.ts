@@ -7,6 +7,8 @@ export type Mail = {
   url: string;
   company?: string;
   pageTitle?: string;
+  /** Public web address of the workspace's logo. */
+  logo?: string;
   idempotencyKey?: string;
   legacyTextOnly?: boolean;
 };
@@ -88,6 +90,6 @@ export function formattedEmail(message: Mail) {
   return {
     subject: copy.subject,
     text: `${copy.context}${copy.textAction}: ${message.url}`,
-    ...(message.legacyTextOnly ? {} : { html: renderGatherEmail(copy, message.url) }),
+    ...(message.legacyTextOnly ? {} : { html: renderGatherEmail(copy, message.url, message.logo && message.company ? { name: message.company, logo: message.logo } : undefined) }),
   };
 }

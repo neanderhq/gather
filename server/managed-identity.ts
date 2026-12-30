@@ -240,5 +240,18 @@ export function createManagedIdentity(db: Database, provider: IdentityPlatform, 
       await tx.delete(managedPasswordChanges).where(eq(managedPasswordChanges.userId, actor.id));
     });
   }
-  return { register, signIn, authorizeSession, checkSessionIssue, prepareRecovery, reset };
+  // Someone signed in replaces their own password. Every session ends; the caller gets a new one.
+  async function change(actor: WikiUser, current: string, next: string) {
+    await activeBinding(actor);
+    return db.transaction(async tx => {
+      const binding = await lockedBinding(tx, actor.id);
+      if (!await native(() => provider.authenticate(actor.id, actor.email, current))) return fail(400, "This is not your current password.");
+      await native(() => provider.setPassword(actor.id, next));
+      const changed = assigned(await native(() => provider.find(actor.id)), binding, true);
+      await replaceCredentialEpoch(tx, actor.id, changed.epoch);
+      await tx.delete(managedPasswordChanges).where(eq(managedPasswordChanges.userId, actor.id));
+      return changed.epoch;
+    });
+  }
+  return { register, signIn, authorizeSession, checkSessionIssue, prepareRecovery, reset, change };
 }

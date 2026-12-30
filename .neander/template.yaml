@@ -12,6 +12,7 @@ category: Knowledge & Wikis
 best_for: Teams organizing handbooks, project knowledge and shared documentation
 features:
   - Rich-text documents and nested page navigation
+  - Several workspaces per person, with a switcher
   - Team spaces, groups and Admin, Editor and Viewer roles
   - Page grants, private attachments and workspace isolation
   - Inline comments, mentions and in-app notifications

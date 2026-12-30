@@ -304,15 +304,16 @@ test("acceptance: request-handler and database regression boundaries", async con
     assert.equal(rows[0].emailStatus, "sent");
   });
 
-  await context.test("revoked members lose existing sessions and cannot recover page, attachment, history, search or export access by signing into another company", async () => {
+  await context.test("revoked members lose every open door at once and cannot recover page, attachment, history, search or export access through another company", async () => {
     const pageId = await create("Revoked member acceptance", undefined, member);
     const route = `${base}/pages/${pageId}`;
     const attachment = ok(await member.upload(`${route}/attachments`));
     const paths = [route, `${route}/revisions`, `${route}/revisions/1`, `${route}/export-markdown`, attachment.url, `${base}/search?q=Revoked`, `${base}/pages`, `${base}/notifications`, `${base}/review-due`];
     for (const path of paths) ok(await member.request(path));
     ok(await admin.request(`${base}/members/${editor.userId}`, "PATCH", { status: "deactivated" }));
-    assert.equal(await store.db.$count(schema.session, eq(schema.session.userId, editor.userId)), 0);
-    for (const path of paths) assert.equal((await member.request(path)).status, 401, path);
+    // The session goes on for their own company, so the next request must already be refused here without signing in again.
+    assert.ok(await store.db.$count(schema.session, eq(schema.session.userId, editor.userId)) > 0);
+    for (const path of paths) assert.equal((await member.request(path)).status, 404, path);
     ok(await member.request("/api/auth/sign-in/email", "POST", { email: "acceptance-member@example.test", password }));
     assert.deepEqual(ok(await member.request("/api/me")).companies.map((company: any) => company.companyId), [editor.companyId]);
     for (const path of paths) {

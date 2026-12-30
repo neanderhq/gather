@@ -141,7 +141,8 @@ test("public snapshots expose only the immutable published page and become unava
   const ownerPublish = await member.request(`${base}/pages/${memberPage.data.id}/public-snapshot`, "POST");
   assert.equal(ownerPublish.status, 200, "a page owner can explicitly publish their page");
   const ownerStatus = await member.request(`${base}/pages/${memberPage.data.id}/public-snapshot`);
-  assert.deepEqual(ownerStatus.data, { published: true });
+  assert.equal(ownerStatus.data.published, true);
+  assert.equal(ownerStatus.data.url, ownerPublish.data.url, "the owner can copy the same link again");
   await member.request(`${base}/pages/${memberPage.data.id}/public-snapshot`, "DELETE");
   const adminPublish = await admin.request(`${base}/pages/${memberPage.data.id}/public-snapshot`, "POST");
   assert.equal(adminPublish.status, 200, "a workspace admin can publish another member's page");

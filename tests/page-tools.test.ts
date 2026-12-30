@@ -104,7 +104,7 @@ test("page tool clients send template destinations, backlink navigation IDs and 
   try {
     const destination = join(directory, "pagesApi.mjs");
     await writeFile(destination, compiled.code
-      .replace('"./api"', JSON.stringify(new URL("../src/api.ts", import.meta.url).href))
+      .replace('"./api.ts"', JSON.stringify(new URL("../src/api.ts", import.meta.url).href))
       .replace('"../server/page-reference.ts"', JSON.stringify(new URL("../server/page-reference.ts", import.meta.url).href)));
     const { pagesApi } = await import(pathToFileURL(destination).href) as typeof import("../src/pagesApi.ts");
     const client = pagesApi("company / one"), collab = collabApi("company / one");

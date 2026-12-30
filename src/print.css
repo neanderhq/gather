@@ -1,7 +1,7 @@
 @media print {
   .pw-backlinks,
   .pw-editor > .pw-page-tools,
-  .pw-editor > .wiki-notice,
+  .pw-editor > [role="alert"],
   .pw-editor-loading,
   .pw-page button:not([role="checkbox"]),
   .bn-toolbar,

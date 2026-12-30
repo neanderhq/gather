@@ -39,7 +39,7 @@ const server = createServer(async (request, response) => {
     let content: Buffer;
     try { content = await readFile(path); }
     catch { path = resolve(root, "index.html"); content = await readFile(path); }
-    response.writeHead(200, { "Content-Type": types[extname(path)] || "application/octet-stream", "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'" });
+    response.writeHead(200, { "Content-Type": types[extname(path)] || "application/octet-stream", "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'" });
     response.end(request.method === "HEAD" ? undefined : content);
   } catch { response.writeHead(503); response.end("Build the frontend with pnpm run build first."); }
 });

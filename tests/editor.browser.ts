@@ -409,3 +409,81 @@ test("the Notion editor frames pasted embeds only after resolver approval", { ti
     await server.close();
   }
 });
+
+const line = (text: string) => text ? [{ type: "text", text, styles: {} }] : [];
+const wraps = "A line that is long enough to wrap onto a second one in every window, because it simply goes on and on for a while longer than any reasonable sentence should, and then a little more.";
+
+test("the add and drag buttons sit in the middle of the first line of every kind of block", { timeout: 120_000 }, async () => {
+  await withEditorBrowser(async ({ context, origin, userId, companyId, base, request }) => {
+    const { id: pageId } = await request(base, "POST", { title: "Buttons" });
+    const heading = (level: number, text: string) => ({ type: "heading", props: { level }, content: line(text) });
+    await request(`${base}/${pageId}/content`, "PUT", { baseRevision: 1, content: [
+      heading(1, "First block"), { type: "paragraph", content: line("Paragraph") }, heading(2, "Second"), heading(3, "Third"), heading(1, wraps), heading(2, wraps), { type: "paragraph", content: line(wraps) }, { type: "paragraph", content: [] }, heading(2, ""),
+      { type: "bulletListItem", content: line("Bullet"), children: [{ type: "bulletListItem", content: line("Nested"), children: [heading(2, "Nested heading")] }] },
+      { type: "numberedListItem", content: line("Number") }, { type: "checkListItem", content: line("Check") }, { type: "quote", content: line("Quote") },
+      { type: "codeBlock", props: { language: "text" }, content: line("one\ntwo") }, { type: "image", props: { url: "" } }, { type: "file", props: { url: "" } }, { type: "file", props: { url: "https://example.test/plan.pdf", name: "plan.pdf" } },
+      { type: "table", content: { type: "tableContent", rows: [{ cells: [line("a"), line("b")] }, { cells: [line("c"), line("d")] }] } }, { type: "paragraph", content: line("End") },
+    ] });
+    for (const { width, zoom } of [{ width: 1440, zoom: 1 }, { width: 1440, zoom: 1.25 }, { width: 700, zoom: 1 }]) {
+      const page = await context.newPage();
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto(`${origin}/tests/fixtures/editor.html?company=${companyId}&page=${pageId}&user=${userId}&admin=1`);
+      await page.waitForFunction(() => document.querySelector('[aria-label="Page content"] .tiptap')?.getAttribute("contenteditable") === "true");
+      if (zoom !== 1) await page.evaluate((size: number) => { document.documentElement.style.fontSize = `${size * 100}%`; }, zoom);
+      const blocks = page.locator('[aria-label="Page content"] .bn-block-content');
+      const count = await blocks.count(), edges = new Set<number>();
+      assert.equal(count, 21);
+      for (let index = 0; index < count; index++) {
+        const block = blocks.nth(index);
+        await block.scrollIntoViewIfNeeded();
+        const box = (await block.boundingBox())!;
+        await page.mouse.move(box.x + 40, box.y + box.height - 8);
+        await page.mouse.move(box.x + 50, box.y + box.height - 6);
+        const measure = () => block.evaluate((element: HTMLElement) => {
+          const buttons = [...document.querySelectorAll(".bn-side-menu button")].map(button => button.getBoundingClientRect());
+          if (buttons.length !== 2) return null;
+          const kind = `${element.dataset.contentType}${element.dataset.level ?? ""}`, text = kind === "codeBlock" ? null : element.querySelector<HTMLElement>(".bn-inline-content:not(table *)");
+          if (!text) return { kind, line: false, off: buttons.map(button => button.top - element.querySelector("table, pre, [class*='file-block-content']")!.getBoundingClientRect().top) };
+          const style = getComputedStyle(text), middle = text.getBoundingClientRect().top + parseFloat(style.paddingTop) + parseFloat(style.lineHeight) / 2;
+          return { kind, line: true, off: buttons.map(button => button.top + button.height / 2 - middle) };
+        });
+        // The buttons follow the pointer a moment later.
+        let seen = await measure();
+        for (let wait = 0; wait < 40 && !(seen && seen.off.every((value: number) => Math.abs(value - (seen!.line ? 0 : 4)) <= 1)); wait++) { await page.waitForTimeout(50); seen = await measure(); }
+        assert.ok(seen, `no buttons beside block ${index}`);
+        for (const value of seen.off) assert.ok(Math.abs(value - (seen.line ? 0 : 4)) <= 1, `${seen.kind} (block ${index}, ${width} px, ${zoom}): ${value} px off`);
+        if (!seen.line) edges.add(Math.round(seen.off[0]));
+      }
+      assert.ok(edges.size <= 1, `one distance from the top edge: ${[...edges]}`);
+      await page.close();
+    }
+  });
+});
+
+test("words typed after the title are kept while the editor is still loading", { timeout: 60_000 }, async () => {
+  await withEditorBrowser(async ({ context, origin, userId, companyId, base, request }) => {
+    const { id: pageId } = await request(base, "POST", { title: "" });
+    const page = await context.newPage();
+    let release = () => {};
+    const held = new Promise<void>(resolve => { release = resolve; });
+    await page.route(/\/src\/PageEditor\.tsx/, async (route: any) => { await held; await route.continue(); });
+    await page.goto(`${origin}/tests/fixtures/editor.html?company=${companyId}&page=${pageId}&user=${userId}&admin=1`);
+    const title = page.getByRole("textbox", { name: "Page title", exact: true });
+    await title.click();
+    await page.keyboard.type("Plan");
+    await page.keyboard.press("Enter");
+    await page.keyboard.type("First words");
+    await page.keyboard.press("Enter");
+    await page.keyboard.type("Second");
+    assert.equal(await title.inputValue(), "Plan");
+    release();
+    await page.waitForFunction(() => document.querySelector('[aria-label="Page content"] .tiptap')?.getAttribute("contenteditable") === "true" && !document.querySelector(".pw-early"));
+    await page.keyboard.type(" line");
+    assert.deepEqual((await page.locator('[aria-label="Page content"] .bn-inline-content').allInnerTexts()).slice(0, 2), ["First words", "Second line"]);
+    let saved: any;
+    for (let wait = 0; wait < 60; wait++) { saved = (await request(`${base}/${pageId}`)).page; if (saved.title === "Plan" && JSON.stringify(saved.content).includes("Second line")) break; await page.waitForTimeout(100); }
+    assert.equal(saved.title, "Plan");
+    assert.equal(JSON.stringify(saved.content).match(/First words/g)?.length, 1);
+    assert.match(JSON.stringify(saved.content), /Second line/);
+  });
+});

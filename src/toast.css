@@ -1,0 +1,15 @@
+[data-ui="toasts"] { position: fixed; right: 24px; bottom: 24px; z-index: 200; display: grid; gap: 8px; width: min(380px, calc(100vw - 32px)); pointer-events: none; }
+[data-toast] { display: flex; align-items: center; gap: 10px; padding: 12px 10px 12px 14px; border: 1px solid var(--edge, var(--border)); border-radius: 12px; background: var(--popover, #fff); color: var(--popover-foreground, #27272a); box-shadow: 0 10px 30px rgb(0 0 0 / 14%); font-size: 14px; line-height: 20px; pointer-events: auto; animation: toast-in 220ms cubic-bezier(.2,.8,.2,1); }
+[data-toast] > svg { flex-shrink: 0; color: #15803d; }
+[data-toast="problem"] > svg { color: #b42318; }
+.dark [data-toast] > svg { color: #4ade80; }
+.dark [data-toast="problem"] > svg { color: #f87171; }
+[data-toast] > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+[data-toast] button { flex-shrink: 0; min-height: 28px; border: 0; border-radius: 7px; background: none; color: inherit; font: inherit; cursor: pointer; }
+[data-toast-action] { padding: 0 10px; font-weight: 600 !important; }
+[data-toast-close] { display: grid; place-items: center; width: 28px; padding: 0; }
+[data-toast] button:hover, [data-toast] button:focus-visible { background: var(--accent, #f4f4f5); outline: none; }
+@keyframes toast-in { from { opacity: 0; transform: translateY(12px); } }
+@media (max-width: 600px) { [data-ui="toasts"] { right: 16px; bottom: 16px; } }
+@media (prefers-reduced-motion: reduce) { [data-toast] { animation: none; } }
+@media print { [data-ui="toasts"] { display: none; } }

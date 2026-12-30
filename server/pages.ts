@@ -1,9 +1,9 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { and, asc, desc, eq, inArray, isNull, ne, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, ne, sql, type SQL } from "drizzle-orm";
 import type { Database, Transaction } from "./database.ts";
-import { attachments, attachmentContents, auditEvents, groups, memberships, pageFavorites, pageGrants, pageRevisions, pages, pageVisits, publicPageSnapshots, spaces, user } from "./schema.ts";
+import { attachments, attachmentContents, auditEvents, commentThreads, groups, memberships, pageFavorites, pageGrants, pageRevisions, pages, pageTags, pageVisits, publicPageSnapshots, spaces, user } from "./schema.ts";
 import { bodyOf, fail, json } from "./http.ts";
 import { activeMember, canMove, canRestore, effectiveRole, spaceRole, visibleRoles, type PageRole } from "./permissions.ts";
 import { contentToMarkdown, markdownImportTitle, markdownToContent, maxContentBytes, safeLink, safeMediaUrl, sanitizeContent, tableCellContent } from "./content.ts";
@@ -11,7 +11,7 @@ import { activityRoute, recordActivity } from "./activity.ts";
 import { commentRoute, preserveAnchors, refreshAnchors } from "./comments.ts";
 import { restoreRevision } from "./history.ts";
 import { affectedByGrantChange, notificationRoute, notify } from "./notifications.ts";
-import { pageTagsOf, pageTagsRoute, searchRoute, searchTextOf, tagListRoute } from "./search.ts";
+import { pageTagsOf, pageTagsRoute, searchRoute, searchTextOf, tagListRoute, tagRoute } from "./search.ts";
 import { backlinksRoute, syncLinks } from "./links.ts";
 import { decodePageReference } from "./page-reference.ts";
 import { templateById, templateContent, templatesRoute } from "./templates.ts";
@@ -19,12 +19,15 @@ import { reviewDueRoute, reviewInfo, reviewRoute } from "./review.ts";
 import { deliverPendingNotificationEmails } from "./notifications.ts";
 import type { MailProvider } from "./mail.ts";
 import { lockSharing, moveImpact } from "./sharing.ts";
+import { decryptInvitationToken, encryptInvitationToken } from "./invitations.ts";
+import { pictureRequestLimit } from "./pictures.ts";
 
 // Step 2 page, sharing, history and attachment routes under /api/companies/:companyId/.
 // Identity comes from the server session; a page the caller cannot view always answers 404 with a generic message.
 type Db = Database | Transaction;
 const maxUpload = 10 * 1024 * 1024;
 const maxMarkdownImportBytes = 20_000_000;
+const picturePath = /^\/api\/(me\/picture|companies\/[^/]+\/logo)$/;
 const uploadPath = /^\/api\/companies\/[^/]+\/pages\/[^/]+\/attachments$/;
 const contentPath = /^\/api\/companies\/[^/]+\/pages\/[^/]+\/content$/;
 const markdownImportPath = /^\/api\/companies\/[^/]+\/pages\/import-markdown$/;
@@ -39,6 +42,7 @@ export function requestLimit(method: string, path: string) {
   if (isRawUpload(method, path)) return maxUpload + 64 * 1024;
   if (method === "PUT" && contentPath.test(path)) return maxContentBytes + 16_384;
   if (method === "POST" && markdownImportPath.test(path)) return maxMarkdownImportBytes;
+  if (method === "PUT" && picturePath.test(path) || method === "POST" && path === "/api/companies") return pictureRequestLimit;
   return 16_384;
 }
 
@@ -124,8 +128,8 @@ async function pageFor(db: Db, companyId: string, userId: string, pageId: string
 }
 
 type GrantInput = { principalType: "user" | "group"; principalId: string; role: PageRole };
-// Grants may only name active members or groups of this company; duplicates collapse to the last entry.
-async function grantList(db: Db, companyId: string, value: unknown): Promise<GrantInput[]> {
+// New grants may only name active members or groups of this company; duplicates collapse to the last entry.
+async function grantList(db: Db, companyId: string, value: unknown, target: SQL): Promise<GrantInput[]> {
   if (!Array.isArray(value) || value.length > 200) return fail(400, "grants must be a list of up to 200 entries.");
   const byPrincipal = new Map<string, GrantInput>();
   for (const item of value) {
@@ -140,15 +144,20 @@ async function grantList(db: Db, companyId: string, value: unknown): Promise<Gra
   const activeUsers = userIds.length ? await db.select({ id: memberships.userId }).from(memberships)
     .where(and(eq(memberships.companyId, companyId), eq(memberships.status, "active"), inArray(memberships.userId, userIds))) : [];
   const knownGroups = groupIds.length ? await db.select({ id: groups.id }).from(groups).where(and(eq(groups.companyId, companyId), inArray(groups.id, groupIds))) : [];
-  if (activeUsers.length !== new Set(userIds).size || knownGroups.length !== new Set(groupIds).size) fail(400, "Grants can only name active members and groups of this workspace.");
+  // Someone removed from the workspace can stay listed where they already were; it gives them nothing while they are away.
+  const known = new Set(activeUsers.map(row => row.id));
+  if (userIds.some(id => !known.has(id))) {
+    for (const row of await db.select({ id: pageGrants.principalId }).from(pageGrants).where(and(eq(pageGrants.companyId, companyId), target, eq(pageGrants.principalType, "user")))) known.add(row.id);
+  }
+  if (userIds.some(id => !known.has(id)) || knownGroups.length !== new Set(groupIds).size) fail(400, "Grants can only name active members and groups of this workspace.");
   return grants;
 }
 
 async function describeGrants(db: Db, companyId: string, target: SQL) {
   const rows = await db.select({ principalType: pageGrants.principalType, principalId: pageGrants.principalId, role: pageGrants.role }).from(pageGrants)
     .where(and(eq(pageGrants.companyId, companyId), target)).orderBy(asc(pageGrants.createdAt));
-  const users = new Map((await db.select({ id: user.id, name: user.name, email: user.email }).from(memberships).innerJoin(user, eq(user.id, memberships.userId))
-    .where(eq(memberships.companyId, companyId))).map(row => [row.id, `${row.name} (${row.email})`]));
+  const users = new Map((await db.select({ id: user.id, name: user.name, email: user.email, status: memberships.status }).from(memberships).innerJoin(user, eq(user.id, memberships.userId))
+    .where(eq(memberships.companyId, companyId))).map(row => [row.id, `${row.name} (${row.email})${row.status === "active" ? "" : " · removed from the workspace"}`]));
   const groupNames = new Map((await db.select({ id: groups.id, name: groups.name }).from(groups).where(eq(groups.companyId, companyId))).map(row => [row.id, row.name]));
   return rows.map(row => ({ ...row, name: (row.principalType === "user" ? users : groupNames).get(row.principalId) ?? "Unknown" }));
 }
@@ -174,9 +183,9 @@ async function inheritedAccess(db: Db, companyId: string, userId: string, page: 
   return { source: space ? `Team space: ${space.name}` : "Workspace", grants: entriesVisible ? entries : [], entriesVisible, workspaceAccess: entries.length === 0 };
 }
 
-type Context = { db: Database; origin: string; uploadDir: string; databaseUploads: boolean; request: Request; method: string; companyId: string; userId: string; admin: boolean; parts: string[] };
+type Context = { db: Database; origin: string; uploadDir: string; databaseUploads: boolean; request: Request; method: string; companyId: string; userId: string; admin: boolean; parts: string[]; secret: string };
 
-export function createPageRoutes(db: Database, uploadDir: string, mail: MailProvider, origin: string, databaseUploads = false) {
+export function createPageRoutes(db: Database, uploadDir: string, mail: MailProvider, origin: string, databaseUploads: boolean, secret: string) {
   return async function route(request: Request, method: string, companyId: string, resource: string, userId: string): Promise<Response | null> {
     const parts = resource.split("/");
     const head = parts[0];
@@ -185,12 +194,17 @@ export function createPageRoutes(db: Database, uploadDir: string, mail: MailProv
     const [membership] = await db.select({ role: memberships.role }).from(memberships)
       .where(and(eq(memberships.companyId, companyId), eq(memberships.userId, userId), eq(memberships.status, "active")));
     if (!membership) return notFound(head === "attachments" ? "File" : head === "spaces" ? "Space" : "Page");
-    const context: Context = { db, origin, uploadDir, databaseUploads, request, method, companyId, userId, admin: membership.role === "admin", parts };
+    const context: Context = { db, origin, uploadDir, databaseUploads, request, method, companyId, userId, admin: membership.role === "admin", parts, secret };
     if (isSpaceGrants) return spaceGrants(context);
     if (head === "favorites") return favorites(context);
     if (head === "recent" && parts.length === 1 && method === "GET") return recent(context);
     if (head === "attachments" && parts.length === 2 && method === "GET") return download(context);
     if (head === "notifications") return notificationRoute(context, mail, origin);
+    if (head === "tags" && parts.length === 2 && (method === "PATCH" || method === "DELETE")) {
+      let tag = "";
+      try { tag = decodeURIComponent(parts[1]); } catch { fail(400, "This tag is invalid."); }
+      return tagRoute(context, tag);
+    }
     if (parts.length === 1 && method === "GET") {
       if (head === "search") return searchRoute(context);
       if (head === "tags") return tagListRoute(context);
@@ -223,6 +237,7 @@ async function pageRoute(context: Context): Promise<Response> {
   if (!pageId || !uuidPattern.test(pageId)) return notFound();
   if (parts.length === 2 && method === "GET") return view(context, pageId);
   if (parts.length === 2 && method === "PATCH") return rename(context, pageId);
+  if (parts.length === 2 && method === "DELETE") return discard(context, pageId);
   if (action === "export-markdown" && parts.length === 3 && method === "GET") return exportMarkdown(context, pageId);
   if (action === "public-snapshot" && parts.length === 3) return publicSnapshotRoute(context, pageId);
   if (action === "content" && parts.length === 3 && method === "PUT") return save(context, pageId);
@@ -253,32 +268,52 @@ async function snapshotPage(db: Db, context: Context, pageId: string, lock = fal
   return page;
 }
 
+// GET tells what is public now; POST publishes, PUT brings the public page up to date, DELETE takes it offline.
+// The public page never changes by itself: only PUT copies the current title and text into it.
+// The link is kept encrypted so it can be copied again. A link from before that cannot be shown: POST { newLink: true } replaces it.
 async function publicSnapshotRoute(context: Context, pageId: string) {
-  if (context.method === "GET") {
-    await snapshotPage(context.db, context, pageId, false, true);
-    const [snapshot] = await context.db.select({ tokenHash: publicPageSnapshots.tokenHash }).from(publicPageSnapshots)
-      .where(and(eq(publicPageSnapshots.companyId, context.companyId), eq(publicPageSnapshots.pageId, pageId)));
-    return json({ published: !!snapshot });
+  const { db, companyId, method, secret } = context;
+  const mine = and(eq(publicPageSnapshots.companyId, companyId), eq(publicPageSnapshots.pageId, pageId));
+  const urlOf = (token: string) => `${new URL(context.request.url).origin}/public/${token}`;
+  if (method === "GET") {
+    const page = await snapshotPage(db, context, pageId, false, true);
+    const [snapshot] = await db.select().from(publicPageSnapshots).where(mine);
+    if (!snapshot) return json({ published: false });
+    let url: string | null = null;
+    try { if (snapshot.tokenCiphertext) url = urlOf(decryptInvitationToken(snapshot.tokenCiphertext, secret)); } catch { /* The secret changed: only a new link helps. */ }
+    return json({ published: true, url, publishedAt: snapshot.updatedAt ?? snapshot.createdAt, current: snapshot.revision === page.revision && snapshot.title === page.title });
   }
-  if (context.method === "POST") {
-    return context.db.transaction(async tx => {
+  if (method === "POST") {
+    const body = await bodyOf(context.request);
+    return db.transaction(async tx => {
       const page = await snapshotPage(tx, context, pageId, true);
-      await pageFor(tx, context.companyId, context.userId, pageId, "editor");
-      const [existing] = await tx.select({ pageId: publicPageSnapshots.pageId }).from(publicPageSnapshots)
-        .where(and(eq(publicPageSnapshots.companyId, context.companyId), eq(publicPageSnapshots.pageId, pageId)));
-      if (existing) fail(409, "This page already has a public snapshot. Revoke it before publishing a new one.");
+      await pageFor(tx, companyId, context.userId, pageId, "editor");
+      const [existing] = await tx.select({ pageId: publicPageSnapshots.pageId }).from(publicPageSnapshots).where(mine);
+      if (existing && body.newLink !== true) fail(409, "This page is already public.");
       const token = randomBytes(32).toString("hex");
-      await tx.insert(publicPageSnapshots).values({ companyId: context.companyId, pageId, tokenHash: publicTokenHash(token),
-        title: page.title, slug: page.slug, content: sanitizeContent(page.content), revision: page.revision });
-      await audit(tx, context.companyId, context.userId, "page.public_snapshot_published", pageId);
-      return json({ published: true, url: `${new URL(context.request.url).origin}/public/${token}` });
+      const link = { tokenHash: publicTokenHash(token), tokenCiphertext: encryptInvitationToken(token, secret) };
+      if (existing) await tx.update(publicPageSnapshots).set(link).where(mine);
+      else await tx.insert(publicPageSnapshots).values({ companyId, pageId, ...link, title: page.title, slug: page.slug, content: sanitizeContent(page.content), revision: page.revision });
+      await audit(tx, companyId, context.userId, existing ? "page.public_link_replaced" : "page.public_snapshot_published", pageId);
+      return json({ published: true, url: urlOf(token) });
     });
   }
-  if (context.method === "DELETE") {
-    return context.db.transaction(async tx => {
+  if (method === "PUT") {
+    return db.transaction(async tx => {
+      const page = await snapshotPage(tx, context, pageId, true);
+      await pageFor(tx, companyId, context.userId, pageId, "editor");
+      const updated = await tx.update(publicPageSnapshots).set({ title: page.title, slug: page.slug, content: sanitizeContent(page.content), revision: page.revision, updatedAt: new Date() })
+        .where(mine).returning({ pageId: publicPageSnapshots.pageId });
+      if (!updated.length) fail(409, "This page is not public any more.");
+      await audit(tx, companyId, context.userId, "page.public_snapshot_updated", pageId);
+      return json({ ok: true });
+    });
+  }
+  if (method === "DELETE") {
+    return db.transaction(async tx => {
       await snapshotPage(tx, context, pageId, true, true);
-      const removed = await tx.delete(publicPageSnapshots).where(and(eq(publicPageSnapshots.companyId, context.companyId), eq(publicPageSnapshots.pageId, pageId))).returning({ pageId: publicPageSnapshots.pageId });
-      if (removed.length) await audit(tx, context.companyId, context.userId, "page.public_snapshot_revoked", pageId);
+      const removed = await tx.delete(publicPageSnapshots).where(mine).returning({ pageId: publicPageSnapshots.pageId });
+      if (removed.length) await audit(tx, companyId, context.userId, "page.public_snapshot_revoked", pageId);
       return json({ ok: true, published: false });
     });
   }
@@ -294,6 +329,25 @@ async function tree({ db, companyId, userId }: Context) {
   const visible = rows.filter(row => roles.has(row.id))
     .map(row => ({ ...row, parentId: row.parentId && roles.has(row.parentId) ? row.parentId : null, role: roles.get(row.id)! }));
   return json({ pages: visible });
+}
+
+// DELETE pages/:id takes back a page that was opened and left without a word. Anything somebody wrote, moved into it or
+// decided about it keeps the page: then nothing happens.
+async function discard({ db, companyId, userId }: Context, pageId: string) {
+  const gone = await db.transaction(async tx => {
+    await lockSharing(tx, companyId);
+    const [page] = await tx.select().from(pages).where(and(eq(pages.companyId, companyId), eq(pages.id, pageId), eq(pages.ownerId, userId))).for("update");
+    if (!page || page.title || page.revision !== 1 || page.archivedAt || !page.inherits || page.reviewIntervalDays || page.searchText || !Array.isArray(page.content) || page.content.length) return false;
+    const [revision] = await tx.select({ authorId: pageRevisions.authorId }).from(pageRevisions).where(and(eq(pageRevisions.companyId, companyId), eq(pageRevisions.pageId, pageId)));
+    if (revision?.authorId !== userId) return false;
+    const holds = async (table: typeof attachments | typeof commentThreads | typeof pageGrants | typeof pageTags | typeof publicPageSnapshots) => (await tx.select({ id: table.pageId }).from(table).where(and(eq(table.companyId, companyId), eq(table.pageId, pageId))).limit(1)).length > 0;
+    for (const table of [attachments, commentThreads, pageGrants, pageTags, publicPageSnapshots]) if (await holds(table)) return false;
+    if ((await tx.select({ id: pages.id }).from(pages).where(and(eq(pages.companyId, companyId), eq(pages.parentId, pageId))).limit(1)).length) return false;
+    await tx.delete(pages).where(and(eq(pages.companyId, companyId), eq(pages.id, pageId)));
+    await audit(tx, companyId, userId, "page.discarded", pageId);
+    return true;
+  });
+  return json({ gone });
 }
 
 async function create({ db, origin, request, companyId, userId }: Context) {
@@ -541,9 +595,13 @@ async function rename({ db, request, companyId, userId }: Context, pageId: strin
   const body = await bodyOf(request);
   const title = titleOf(body.title);
   await db.transaction(async tx => {
-    await pageFor(tx, companyId, userId, pageId, "editor");
+    const { page } = await pageFor(tx, companyId, userId, pageId, "editor");
+    if (page.title === title) return;
     await tx.update(pages).set({ title, updatedAt: new Date() }).where(and(eq(pages.companyId, companyId), eq(pages.id, pageId)));
-    await audit(tx, companyId, userId, "page.renamed", pageId);
+    // The title saves while someone types, so one renaming is one entry in the log, not one per pause.
+    const [recent] = await tx.select({ id: auditEvents.id }).from(auditEvents).where(and(eq(auditEvents.companyId, companyId), eq(auditEvents.actor, userId),
+      eq(auditEvents.action, "page.renamed"), eq(auditEvents.target, pageId), gt(auditEvents.timestamp, new Date(Date.now() - 10 * 60_000)))).limit(1);
+    if (!recent) await audit(tx, companyId, userId, "page.renamed", pageId);
     await recordActivity(tx, companyId, pageId, userId, "renamed", title);
   });
   return json({ ok: true, title });
@@ -677,6 +735,10 @@ async function archive({ db, companyId, userId }: Context, pageId: string) {
     await guardSubtree(tx, companyId, userId, pageId);
     const ids = await subtree(tx, companyId, pageId, row => !row.archivedRootId);
     await tx.update(pages).set({ archivedAt: new Date(), archivedRootId: pageId }).where(and(eq(pages.companyId, companyId), inArray(pages.id, ids)));
+    // An archived page is not public any more, and neither is anything below it. Restoring does not publish it again.
+    for (const gone of await tx.delete(publicPageSnapshots).where(and(eq(publicPageSnapshots.companyId, companyId), inArray(publicPageSnapshots.pageId, ids))).returning({ id: publicPageSnapshots.pageId })) {
+      await audit(tx, companyId, userId, "page.public_snapshot_revoked", gone.id);
+    }
     await audit(tx, companyId, userId, "page.archived", pageId);
     await recordActivity(tx, companyId, pageId, userId, "archived");
   });
@@ -697,6 +759,10 @@ async function restore({ db, companyId, userId }: Context, pageId: string) {
     const [parent] = root.parentId ? await tx.select({ archivedAt: pages.archivedAt }).from(pages).where(and(eq(pages.companyId, companyId), eq(pages.id, root.parentId))) : [];
     if (root.parentId && (!parent || parent.archivedAt)) {
       await tx.update(pages).set({ parentId: null, position: await nextPosition(tx, companyId, null, root.spaceId) }).where(and(eq(pages.companyId, companyId), eq(pages.id, rootId)));
+    }
+    // A page cannot come back into a space that is put away, so the space comes back with it.
+    if (root.spaceId && (await tx.update(spaces).set({ archivedAt: null }).where(and(eq(spaces.companyId, companyId), eq(spaces.id, root.spaceId), isNotNull(spaces.archivedAt))).returning({ id: spaces.id })).length) {
+      await audit(tx, companyId, userId, "space.restored", root.spaceId);
     }
     await audit(tx, companyId, userId, "page.restored", rootId);
     await recordActivity(tx, companyId, rootId, userId, "restored");
@@ -728,7 +794,7 @@ async function pageGrantRoute({ db, request, method, companyId, userId }: Contex
   await db.transaction(async tx => {
     await lockSharing(tx, companyId);
     await pageFor(tx, companyId, userId, pageId, "editor");
-    const grants = body.inherits ? [] : await grantList(tx, companyId, body.grants);
+    const grants = body.inherits ? [] : await grantList(tx, companyId, body.grants, eq(pageGrants.pageId, pageId));
     const before = await tx.select({ principalType: pageGrants.principalType, principalId: pageGrants.principalId, role: pageGrants.role }).from(pageGrants)
       .where(and(eq(pageGrants.companyId, companyId), eq(pageGrants.pageId, pageId)));
     await tx.delete(pageGrants).where(and(eq(pageGrants.companyId, companyId), eq(pageGrants.pageId, pageId)));
@@ -776,7 +842,7 @@ async function spaceGrants({ db, request, method, companyId, userId, admin, part
   await db.transaction(async tx => {
     await lockSharing(tx, companyId);
     const managingAsAdmin = await allowed(tx);
-    const grants = await grantList(tx, companyId, body.grants);
+    const grants = await grantList(tx, companyId, body.grants, eq(pageGrants.spaceId, spaceId));
     await tx.delete(pageGrants).where(and(eq(pageGrants.companyId, companyId), eq(pageGrants.spaceId, spaceId)));
     if (grants.length) await tx.insert(pageGrants).values(grants.map(grant => ({ id: randomUUID(), companyId, spaceId, ...grant })));
     if (!managingAsAdmin && await spaceRole(tx, companyId, userId, spaceId) !== "editor" && body.confirmSelfLockout !== true) fail(409, "These settings remove your space edit access. Confirm self-lockout to save; you may be unable to undo this change.");

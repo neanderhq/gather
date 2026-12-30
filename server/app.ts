@@ -1,18 +1,24 @@
 import { randomBytes, randomUUID, createHash } from "node:crypto";
-import { and, desc, eq, gt, inArray, isNull, or } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNotNull, isNull, ne, or } from "drizzle-orm";
 import { APIError } from "better-auth";
 import { createAuth } from "./auth.ts";
 import { createManagedIdentity } from "./managed-identity.ts";
 import type { IdentityPlatform } from "./identity-platform.ts";
 import { createMailProvider, MailDeliveryError, type MailProvider } from "./mail.ts";
 import type { Database, Transaction } from "./database.ts";
-import { companies, memberships, user, session, verification, invitations, groups, groupMembers, spaces, pages, auditEvents, publicPageSnapshots, managedEmailJobs } from "./schema.ts";
+import { companies, memberships, user, session, verification, invitations, groups, groupMembers, spaces, pages, pageGrants, auditEvents, publicPageSnapshots, managedEmailJobs, account, userPreferences } from "./schema.ts";
 import { managedEmailLabel, outstandingReset, passwordResetEmailKey, processManagedEmail, stageManagedEmail } from "./managed-email.ts";
 import { HttpError, fail, json, field, bodyOf } from "./http.ts";
 import { createPageRoutes, isRawUpload, publicPageDocument } from "./pages.ts";
 import { decryptInvitationToken, encryptInvitationToken, isWorkspaceRole } from "./invitations.ts";
 import { uuidPattern } from "./access.ts";
+import { preferencesOf } from "./preferences.ts";
+import { logoPath, pictureRequestLimit, pictureResponse, readPicture } from "./pictures.ts";
+import { createWorkspace, mayCreateWorkspace, unreadWorkspaces, workspaceOfPage, workspacesOf } from "./workspaces.ts";
+import { decodePageReference } from "./page-reference.ts";
+import { hashPassword, verifyPassword } from "better-auth/crypto";
 
+const invitationLifetime = 48 * 60 * 60 * 1000;
 const hash = (token: string) => createHash("sha256").update(token).digest("hex");
 function emailField(body: Record<string, unknown>) {
   const email = field(body, "email", 3, 254).toLowerCase();
@@ -23,21 +29,22 @@ async function audit(tx: Transaction, companyId: string, actor: string, action: 
   await tx.insert(auditEvents).values({ id: randomUUID(), companyId, actor, action, target });
 }
 type AuditTargetReference =
-  | { kind: "page" | "member" | "group" | "space" | "invitation" | "unknown"; id: string }
+  | { kind: "page" | "member" | "group" | "space" | "invitation" | "workspace" | "unknown"; id: string }
   | { kind: "group-member"; id: string; groupId: string; memberId: string };
 function auditTargetReference(action: string, target: string): AuditTargetReference {
   if (action.startsWith("page.")) return { kind: "page", id: target.split(/->|:/, 1)[0] };
   if (action === "attachment.uploaded") return { kind: "page", id: target.split(":", 1)[0] };
   if (action.startsWith("membership.")) return { kind: "member", id: target.split(":", 1)[0] };
-  if (action === "company.created" || action === "invitation.accepted") return { kind: "member", id: target.split(":", 1)[0] };
+  if (action === "invitation.accepted") return { kind: "member", id: target.split(":", 1)[0] };
   if (action.startsWith("group.member_")) {
     const [groupId, memberId] = target.split(":");
     if (!groupId || !memberId) return { kind: "unknown", id: target };
     return { kind: "group-member", id: `${groupId}:${memberId}`, groupId, memberId };
   }
-  if (action === "group.created") return { kind: "group", id: target };
+  if (action.startsWith("group.")) return { kind: "group", id: target.split(":", 1)[0] };
+  if (action.startsWith("company.")) return { kind: "workspace", id: target };
   if (action.startsWith("space.")) return { kind: "space", id: target };
-  if (action === "invitation.created") return { kind: "invitation", id: target };
+  if (action.startsWith("invitation.")) return { kind: "invitation", id: target };
   return { kind: "unknown", id: target };
 }
 async function auditTargetLabels(db: Database, companyId: string, events: { action: string; target: string }[]) {
@@ -47,6 +54,8 @@ async function auditTargetLabels(db: Database, companyId: string, events: { acti
   const pageIds = idsByKind("page").filter(id => uuidPattern.test(id));
   const memberIds = idsByKind("member").concat(groupMemberReferences.map(reference => reference.memberId));
   const groupIds = idsByKind("group").concat(groupMemberReferences.map(reference => reference.groupId));
+  const [workspace] = await db.select({ name: companies.name }).from(companies).where(eq(companies.companyId, companyId));
+  const workspaceName = workspace?.name;
   const [pageRows, memberRows, groupRows, spaceRows, invitationRows] = await Promise.all([
     pageIds.length ? db.select({ id: pages.id, title: pages.title }).from(pages).where(and(eq(pages.companyId, companyId), inArray(pages.id, pageIds))) : [],
     memberIds.length ? db.select({ id: user.id, name: user.name, email: user.email }).from(memberships).innerJoin(user, eq(user.id, memberships.userId)).where(and(eq(memberships.companyId, companyId), inArray(memberships.userId, memberIds))) : [],
@@ -63,7 +72,9 @@ async function auditTargetLabels(db: Database, companyId: string, events: { acti
     const reference = auditTargetReference(event.action, event.target);
     const targetLabel = reference.kind === "page" ? pagesById.get(reference.id)
       : reference.kind === "member" ? membersById.get(reference.id)
-      : reference.kind === "group" ? groupsById.get(reference.id)
+      // A removed group is gone, so the entry keeps the name it had.
+      : reference.kind === "group" ? groupsById.get(reference.id) ?? (event.target.split(":").slice(1).join(":") || undefined)
+      : reference.kind === "workspace" ? workspaceName
       : reference.kind === "space" ? spacesById.get(reference.id)
       : reference.kind === "invitation" ? invitationsById.get(reference.id)
       : reference.kind === "group-member" ? [groupsById.get(reference.groupId), membersById.get(reference.memberId)].filter(Boolean).join(" · ") || undefined
@@ -75,8 +86,35 @@ async function validInvitation(tx: Transaction, token: string) {
   if (!/^[a-f0-9]{64}$/.test(token)) return fail(400, "This invitation is invalid, expired or already used.");
   const tokenHash = hash(token);
   const [invite] = await tx.select().from(invitations).where(or(eq(invitations.tokenHash, tokenHash), eq(invitations.shareTokenHash, tokenHash))).for("update");
-  if (!invite || invite.usedAt || invite.expiresAt <= new Date()) return fail(400, "This invitation is invalid, expired or already used.");
+  if (!invite || invite.usedAt || invite.cancelledAt || invite.expiresAt <= new Date()) return fail(400, "This invitation is invalid, expired or already used.");
   return invite;
+}
+// Joins (or comes back to) the workspace the invitation is for. A returning person starts from the new invitation alone:
+// access given to them by name before they left is dropped, while everything they wrote keeps their name.
+async function acceptInvitation(tx: Transaction, actor: { id: string; email: string }, token: string, signingIn = false) {
+  const invite = await validInvitation(tx, token);
+  if (actor.email.toLowerCase() !== invite.email) fail(403, "Sign in with the exact email address this invitation was sent to.");
+  await lockCompany(tx, invite.companyId);
+  const { companyId, role } = invite;
+  const mine = and(eq(memberships.companyId, companyId), eq(memberships.userId, actor.id));
+  const [existing] = await tx.select().from(memberships).where(mine);
+  if (existing?.status === "active") return signingIn ? { companyId } : fail(409, "You already belong to this workspace.");
+  if (existing) {
+    const former = await tx.select().from(pageGrants).where(and(eq(pageGrants.companyId, companyId), eq(pageGrants.principalType, "user"), eq(pageGrants.principalId, actor.id)));
+    for (const grant of former) {
+      const others = grant.spaceId ? await tx.select({ id: pageGrants.id }).from(pageGrants).where(and(eq(pageGrants.companyId, companyId), eq(pageGrants.spaceId, grant.spaceId), ne(pageGrants.id, grant.id))).limit(1) : [];
+      // A space without any entry is open to everyone, so its last entry passes to the administrator who invited them.
+      if (grant.spaceId && !others.length) await tx.update(pageGrants).set({ principalId: invite.invitedBy, role: "editor" }).where(eq(pageGrants.id, grant.id));
+      else await tx.delete(pageGrants).where(eq(pageGrants.id, grant.id));
+    }
+    await tx.delete(groupMembers).where(and(eq(groupMembers.companyId, companyId), eq(groupMembers.userId, actor.id)));
+    await tx.update(memberships).set({ role, status: "active" }).where(mine);
+  } else await tx.insert(memberships).values({ companyId, userId: actor.id, role, status: "active" });
+  await tx.update(user).set({ emailVerified: true }).where(eq(user.id, actor.id));
+  await tx.update(invitations).set({ usedAt: new Date() }).where(eq(invitations.id, invite.id));
+  await audit(tx, companyId, actor.id, "invitation.accepted", actor.id);
+  await audit(tx, companyId, actor.id, existing ? "membership.reactivated" : "membership.created", `${actor.id}:${role}`);
+  return { companyId };
 }
 async function lockCompany(tx: Transaction, companyId: string) {
   const [company] = await tx.select().from(companies).where(eq(companies.companyId, companyId)).for("update");
@@ -99,7 +137,7 @@ export function createApp(options: { db: Database; origin: string; secret: strin
   const managedIdentity = options.identityPlatform && createManagedIdentity(db, options.identityPlatform, options.secret);
   const limits = new Map<string, { count: number; until: number }>();
   let pending: Promise<unknown> = Promise.resolve();
-  const pageRoutes = createPageRoutes(db, options.uploadDir ?? process.env.UPLOAD_DIR ?? ".data/uploads", mail, origin, options.attachmentStorage === "database" || (options.attachmentStorage !== "filesystem" && environment === "production"));
+  const pageRoutes = createPageRoutes(db, options.uploadDir ?? process.env.UPLOAD_DIR ?? ".data/uploads", mail, origin, options.attachmentStorage === "database" || (options.attachmentStorage !== "filesystem" && environment === "production"), options.secret);
   async function auditDeniedMutation(request: Request) {
     if (request.headers.get("origin") !== origin) return;
     const match = new URL(request.url).pathname.match(/^\/api\/companies\/([^/]+)\/(pages|spaces|members)\/([^/]+)(?:\/(grants|public-snapshot|archive|restore))?$/);
@@ -107,7 +145,7 @@ export function createApp(options: { db: Database; origin: string; secret: strin
     const [, companyId, resource, target, operation] = match;
     if (resource === "pages" && !uuidPattern.test(target)) return;
     const action = operation === "grants" && request.method === "PUT" ? `${resource === "pages" ? "page" : "space"}.grants_changed`
-      : resource === "pages" && operation === "public-snapshot" && ["POST", "DELETE"].includes(request.method) ? `page.public_snapshot_${request.method === "POST" ? "published" : "revoked"}`
+      : resource === "pages" && operation === "public-snapshot" && ["POST", "PUT", "DELETE"].includes(request.method) ? `page.public_snapshot_${request.method === "POST" ? "published" : request.method === "PUT" ? "updated" : "revoked"}`
       : resource === "pages" && (operation === "archive" || operation === "restore") && request.method === "POST" ? `page.${operation === "archive" ? "archived" : "restored"}`
       : resource === "members" && !operation && request.method === "PATCH" ? "membership.changed" : null;
     if (!action) return;
@@ -127,9 +165,10 @@ export function createApp(options: { db: Database; origin: string; secret: strin
     return value.user;
   }
 
-  async function issueManagedSession(userId: string, epoch: string, request: Request) {
+  async function issueManagedSession(userId: string, epoch: string, request: Request, before?: (tx: Transaction) => Promise<unknown>) {
     if (!managedIdentity) return fail(401, "Invalid email or password.");
     return db.transaction(async tx => {
+      await before?.(tx);
       await tx.select({ id: user.id }).from(user).where(eq(user.id, userId)).for("update");
       await managedIdentity.checkSessionIssue(tx, userId, epoch);
       return createAuth(tx, authOptions, userId).api.issueWikiSession({ headers: request.headers, asResponse: true });
@@ -143,13 +182,13 @@ export function createApp(options: { db: Database; origin: string; secret: strin
       if (request.headers.get("origin") !== origin) fail(403, "Request origin is not allowed.");
       if (!isRawUpload(method, path) && !request.headers.get("content-type")?.startsWith("application/json")) fail(415, "Expected application/json.");
     }
-    if (method === "POST" && (path === "/api/register" || path.startsWith("/api/auth/") || path === "/api/invitations/preview")) {
+    if (method === "POST" && (path === "/api/register" || path.startsWith("/api/auth/") || path === "/api/invitations/preview" || path === "/api/me/password" || path === "/api/companies")) {
       const now = Date.now();
       for (const [key, limit] of limits) if (limit.until < now) limits.delete(key);
       const key = `${clientIp}:${path}`;
       const limit = limits.get(key) ?? { count: 0, until: now + 60_000 };
       limit.count += 1; limits.set(key, limit);
-      if (limit.count > (path === "/api/register" ? 10 : 30)) fail(429, "Too many attempts. Please wait a minute and try again.");
+      if (limit.count > (path === "/api/register" || path === "/api/companies" ? 10 : 30)) fail(429, "Too many attempts. Please wait a minute and try again.");
     }
     if (path.startsWith("/api/auth/")) {
       const allowed = ["/api/auth/sign-in/email", "/api/auth/sign-out", "/api/auth/request-password-reset", "/api/auth/reset-password"];
@@ -159,8 +198,9 @@ export function createApp(options: { db: Database; origin: string; secret: strin
         if (typeof body.password !== "string" || body.password.length > 128) return fail(401, "Invalid email or password.");
         const [actor] = await db.select().from(user).where(eq(user.email, emailField(body)));
         if (!actor) return fail(401, "Invalid email or password.");
+        const inviteToken = body.inviteToken === undefined ? undefined : field(body, "inviteToken", 64, 64);
         const epoch = await managedIdentity.signIn(actor, body.password);
-        return issueManagedSession(actor.id, epoch, request);
+        return issueManagedSession(actor.id, epoch, request, async tx => { if (inviteToken) await acceptInvitation(tx, actor, inviteToken, true); });
       }
       if (managedIdentity && path === "/api/auth/reset-password") {
         const body = await bodyOf(request);
@@ -213,6 +253,12 @@ export function createApp(options: { db: Database; origin: string; secret: strin
         if (path === "/api/auth/sign-in/email" || path === "/api/auth/reset-password") {
           const body = await bodyOf(request.clone());
           if (path === "/api/auth/sign-in/email" && typeof body.email === "string") {
+            // Undone with the rest of this transaction when the password turns out to be wrong.
+            if (body.inviteToken !== undefined) {
+              const [actor] = await tx.select().from(user).where(eq(user.email, body.email.trim().toLowerCase()));
+              if (!actor) return fail(401, "Invalid email or password.");
+              await acceptInvitation(tx, actor, field(body, "inviteToken", 64, 64), true);
+            }
             await tx.select({ id: user.id }).from(user).where(eq(user.email, body.email.trim().toLowerCase())).for("update");
           } else if (path === "/api/auth/reset-password" && typeof body.token === "string") {
             const [reset] = await tx.select().from(verification).where(eq(verification.identifier, `reset-password:${body.token}`)).for("update");
@@ -244,6 +290,11 @@ export function createApp(options: { db: Database; origin: string; secret: strin
       if (!snapshot) return fail(404, "Page not found.");
       return json({ page: snapshot });
     }
+    const publicLogo = path.match(/^\/public\/logo\/([a-f0-9]{64})$/);
+    if (publicLogo && method === "GET") {
+      const [company] = await db.select({ logo: companies.logoBase64 }).from(companies).where(eq(companies.logoKey, publicLogo[1])).limit(1);
+      return pictureResponse(company?.logo, "public");
+    }
     const publicPage = path.match(/^\/public\/([a-f0-9]{64})$/);
     if (publicPage) {
       if (method !== "GET") return fail(404, "Page not found.");
@@ -260,7 +311,8 @@ export function createApp(options: { db: Database; origin: string; secret: strin
       const result = await db.transaction(async tx => {
         const invite = await validInvitation(tx, field(body, "token", 64, 64));
         const company = await lockCompany(tx, invite.companyId);
-        return { email: invite.email, companyName: company.name };
+        const [account] = await tx.select({ id: user.id }).from(user).where(eq(user.email, invite.email));
+        return { email: invite.email, companyName: company.name, companyId: invite.companyId, role: invite.role, hasAccount: !!account, logo: logoPath(company.logoKey) };
       });
       return json(result);
     }
@@ -317,26 +369,63 @@ export function createApp(options: { db: Database; origin: string; secret: strin
     }
     if (path === "/api/me" && method === "GET") {
       const current = await identity(request);
-      const available = await db.select({ companyId: companies.companyId, name: companies.name, role: memberships.role }).from(memberships)
-        .innerJoin(companies, eq(companies.companyId, memberships.companyId)).where(and(eq(memberships.userId, current.id), eq(memberships.status, "active")));
-      return json({ user: { id: current.id, name: current.name, email: current.email }, companies: available });
+      const available = await workspacesOf(db, current.id);
+      const { mentionEmail, reviewEmail, lastCompanyId, pictureKey } = await preferencesOf(db, current.id);
+      return json({ user: { id: current.id, name: current.name, email: current.email, picture: pictureKey }, preferences: { mentionEmail, reviewEmail }, lastCompanyId,
+        companies: available, canCreateWorkspace: mayCreateWorkspace(available.map(company => company.role)) });
+    }
+    if (path === "/api/me" && method === "PATCH") {
+      const current = await identity(request);
+      const body = await bodyOf(request);
+      const choices: Partial<typeof userPreferences.$inferInsert> = {};
+      for (const key of ["mentionEmail", "reviewEmail"] as const) if (body[key] !== undefined) choices[key] = typeof body[key] === "boolean" ? body[key] : fail(400, "Choose on or off.");
+      if (body.lastCompanyId !== undefined) choices.lastCompanyId = (await activeMembership(db, field(body, "lastCompanyId"), current.id)).companyId;
+      if (body.name !== undefined) await db.update(user).set({ name: field(body, "name", 2, 80), updatedAt: new Date() }).where(eq(user.id, current.id));
+      if (Object.keys(choices).length) await db.insert(userPreferences).values({ userId: current.id, ...choices }).onConflictDoUpdate({ target: userPreferences.userId, set: choices });
+      return json({ ok: true });
+    }
+    if (path === "/api/me/unread" && method === "GET") return json({ companies: await unreadWorkspaces(db, (await identity(request)).id) });
+    const pageLink = path.match(/^\/api\/me\/pages\/([^/]+)$/);
+    if (pageLink && method === "GET") {
+      const current = await identity(request), reference = decodePageReference(pageLink[1]);
+      const companyId = reference ? await workspaceOfPage(db, current.id, reference) : null;
+      return companyId ? json({ companyId }) : fail(404, "Page not found.");
+    }
+    if (path === "/api/companies" && method === "POST") {
+      const current = await identity(request), body = await bodyOf(request, pictureRequestLimit);
+      return json(await createWorkspace(db, current.id, { requestId: body.requestId, name: field(body, "name", 2, 80), logo: body.logo }));
+    }
+    if (path === "/api/me/picture" && method === "PUT") {
+      const current = await identity(request);
+      const picture = readPicture((await bodyOf(request, pictureRequestLimit)).picture);
+      const values = { pictureKey: picture.key, pictureBase64: picture.base64 };
+      await db.insert(userPreferences).values({ userId: current.id, ...values }).onConflictDoUpdate({ target: userPreferences.userId, set: values });
+      return json({ picture: picture.key });
+    }
+    if (path === "/api/me/password" && method === "POST") {
+      const current = await identity(request);
+      const body = await bodyOf(request);
+      const before = body.currentPassword, next = body.newPassword;
+      if (typeof before !== "string" || !before || before.length > 128) return fail(400, "Enter your current password.");
+      if (typeof next !== "string" || next.length < 12 || next.length > 128) return fail(400, "Password must be 12–128 characters.");
+      if (before === next) return fail(400, "Choose a password that is different from the current one.");
+      const [actor] = await db.select().from(user).where(eq(user.id, current.id));
+      let response: Response;
+      if (managedIdentity) response = await issueManagedSession(actor.id, await managedIdentity.change(actor, before, next), request);
+      else response = await db.transaction(async tx => {
+        await tx.select({ id: user.id }).from(user).where(eq(user.id, actor.id)).for("update");
+        const [credential] = await tx.select().from(account).where(and(eq(account.userId, actor.id), eq(account.providerId, "credential"))).for("update");
+        if (!credential?.password || !await verifyPassword({ hash: credential.password, password: before })) return fail(400, "This is not your current password.");
+        await tx.update(account).set({ password: await hashPassword(next), updatedAt: new Date() }).where(eq(account.id, credential.id));
+        await tx.delete(session).where(eq(session.userId, actor.id));
+        return createAuth(tx, authOptions).api.signInEmail({ body: { email: actor.email, password: next }, headers: request.headers, asResponse: true });
+      });
+      return new Response(JSON.stringify({ ok: response.ok }), { status: response.status, headers: response.headers });
     }
     if (path === "/api/invitations/accept" && method === "POST") {
       const current = await identity(request);
       const body = await bodyOf(request);
-      const result = await db.transaction(async tx => {
-        const invite = await validInvitation(tx, field(body, "token", 64, 64));
-        if (current.email.toLowerCase() !== invite.email) fail(403, "Sign in with the exact email address this invitation was sent to.");
-        await lockCompany(tx, invite.companyId);
-        const [existing] = await tx.select().from(memberships).where(and(eq(memberships.companyId, invite.companyId), eq(memberships.userId, current.id)));
-        if (existing) fail(409, existing.status === "deactivated" ? "This membership was deactivated. Contact an administrator." : "You already belong to this workspace.");
-        await tx.insert(memberships).values({ companyId: invite.companyId, userId: current.id, role: invite.role, status: "active" });
-        await tx.update(user).set({ emailVerified: true }).where(eq(user.id, current.id));
-        await tx.update(invitations).set({ usedAt: new Date() }).where(eq(invitations.id, invite.id));
-        await audit(tx, invite.companyId, current.id, "invitation.accepted", current.id);
-        await audit(tx, invite.companyId, current.id, "membership.created", `${current.id}:${invite.role}`);
-        return { companyId: invite.companyId };
-      });
+      const result = await db.transaction(tx => acceptInvitation(tx, current, field(body, "token", 64, 64)));
       return json(result);
     }
     const match = path.match(/^\/api\/companies\/([^/]+)(?:\/(.*))?$/);
@@ -366,23 +455,44 @@ export function createApp(options: { db: Database; origin: string; secret: strin
       ]);
       return json({ events: await auditTargetLabels(db, companyId, events), total, limit, offset });
     }
+    const pictureMatch = resource.match(/^members\/([^/]+)\/picture\/([a-f0-9]{64})$/);
+    if (pictureMatch && method === "GET") {
+      await activeMembership(db, companyId, current.id);
+      const [row] = await db.select({ picture: userPreferences.pictureBase64 }).from(userPreferences)
+        .innerJoin(memberships, and(eq(memberships.userId, userPreferences.userId), eq(memberships.companyId, companyId)))
+        .where(and(eq(userPreferences.userId, pictureMatch[1]), eq(userPreferences.pictureKey, pictureMatch[2])));
+      return pictureResponse(row?.picture, "private");
+    }
     const pageResponse = await pageRoutes(request, method, companyId, resource, current.id);
     if (pageResponse) return pageResponse;
     if (!resource && method === "GET") {
       const membership = await activeMembership(db, companyId, current.id);
-      const [company] = await db.select().from(companies).where(eq(companies.companyId, companyId));
-      const members = await db.select({ userId: user.id, name: user.name, email: user.email, role: memberships.role, status: memberships.status }).from(memberships)
-        .innerJoin(user, eq(user.id, memberships.userId)).where(eq(memberships.companyId, companyId));
+      const [company] = await db.select({ companyId: companies.companyId, name: companies.name, createdAt: companies.createdAt }).from(companies).where(eq(companies.companyId, companyId));
+      const members = await db.select({ userId: user.id, name: user.name, email: user.email, role: memberships.role, status: memberships.status, joinedAt: memberships.createdAt, picture: userPreferences.pictureKey }).from(memberships)
+        .innerJoin(user, eq(user.id, memberships.userId)).leftJoin(userPreferences, eq(userPreferences.userId, memberships.userId)).where(eq(memberships.companyId, companyId));
       const groupList = await db.select().from(groups).where(eq(groups.companyId, companyId));
       const groupMemberList = await db.select().from(groupMembers).where(eq(groupMembers.companyId, companyId));
+      const limited = new Set((await db.selectDistinct({ id: pageGrants.spaceId }).from(pageGrants).where(and(eq(pageGrants.companyId, companyId), isNotNull(pageGrants.spaceId)))).map(row => row.id));
       const spaceList = await db.select().from(spaces).where(eq(spaces.companyId, companyId));
       const invitationRows = membership.role === "admin" ? await db.select({
         id: invitations.id, email: invitations.email, expiresAt: invitations.expiresAt, usedAt: invitations.usedAt, role: invitations.role,
-        status: managedEmailJobs.status,
-      }).from(invitations).leftJoin(managedEmailJobs, and(eq(managedEmailJobs.subjectRef, invitations.id), eq(managedEmailJobs.kind, "invitation")))
-        .where(eq(invitations.companyId, companyId)) : [];
-      const invitationList = invitationRows.map(({ status, ...row }) => ({ ...row, emailStatus: status ? managedEmailLabel(status) : undefined }));
-      return json({ company, membership, members, groups: groupList, groupMembers: groupMemberList, spaces: spaceList, invitations: invitationList });
+      }).from(invitations).where(and(eq(invitations.companyId, companyId), isNull(invitations.cancelledAt))).orderBy(desc(invitations.createdAt)) : [];
+      // One invitation can have been emailed more than once; the last email is the one that counts.
+      const emailJobs = invitationRows.length ? await db.select({ id: managedEmailJobs.subjectRef, status: managedEmailJobs.status }).from(managedEmailJobs)
+        .where(and(eq(managedEmailJobs.kind, "invitation"), inArray(managedEmailJobs.subjectRef, invitationRows.map(row => row.id)))).orderBy(managedEmailJobs.expiresAt) : [];
+      const emailStatus = new Map(emailJobs.map(job => [job.id, managedEmailLabel(job.status)]));
+      const invitationList = invitationRows.map(row => ({ ...row, emailStatus: emailStatus.get(row.id) }));
+      return json({ company, membership, members, groups: groupList, groupMembers: groupMemberList, spaces: spaceList.map(space => ({ ...space, restricted: limited.has(space.id) })), invitations: invitationList });
+    }
+    if (resource === "logo" && method === "PUT") {
+      const picture = readPicture((await bodyOf(request, pictureRequestLimit)).picture);
+      await db.transaction(async tx => {
+        await lockCompany(tx, companyId);
+        await activeMembership(tx, companyId, current.id, true);
+        await tx.update(companies).set({ logoKey: picture.key, logoBase64: picture.base64 }).where(eq(companies.companyId, companyId));
+        await audit(tx, companyId, current.id, picture.key ? "company.logo_changed" : "company.logo_removed", companyId);
+      });
+      return json({ logo: logoPath(picture.key) });
     }
     if (!["POST", "PATCH", "DELETE"].includes(method)) return fail(404, "Not found.");
     const body = await bodyOf(request);
@@ -390,10 +500,17 @@ export function createApp(options: { db: Database; origin: string; secret: strin
     const result = await db.transaction(async tx => {
       const company = await lockCompany(tx, companyId);
       await activeMembership(tx, companyId, current.id, true);
-      const shareLinkMatch = resource.match(/^invitations\/([^/]+)\/link$/);
-      if (shareLinkMatch && method === "POST") {
-        const [invite] = await tx.select().from(invitations).where(and(eq(invitations.companyId, companyId), eq(invitations.id, shareLinkMatch[1]))).for("update");
-        if (!invite || invite.usedAt || invite.expiresAt <= new Date()) fail(404, "Pending invitation not found.");
+      const logo = company.logoKey ? { logo: origin + logoPath(company.logoKey) } : {};
+      if (!resource && method === "PATCH") {
+        const name = field(body, "name", 2, 80);
+        if (name !== company.name) {
+          await tx.update(companies).set({ name }).where(eq(companies.companyId, companyId));
+          await audit(tx, companyId, current.id, "company.renamed", companyId);
+        }
+        return { ok: true };
+      }
+      // The link an administrator can copy or send again. The one in the first email keeps working next to it.
+      const shareUrl = async (invite: typeof invitations.$inferSelect) => {
         let token: string;
         try {
           if (!invite.shareTokenHash || !invite.shareTokenCiphertext) throw new Error("Invitation link is unavailable.");
@@ -402,18 +519,56 @@ export function createApp(options: { db: Database; origin: string; secret: strin
           token = randomBytes(32).toString("hex");
           await tx.update(invitations).set({ shareTokenHash: hash(token), shareTokenCiphertext: encryptInvitationToken(token, options.secret) }).where(eq(invitations.id, invite.id));
         }
-        return { url: `${origin}/invite#token=${token}` };
+        return `${origin}/invite#token=${token}`;
+      };
+      const inviteMatch = resource.match(/^invitations\/([^/]+)(?:\/(link|resend))?$/);
+      if (inviteMatch) {
+        const [, id, operation] = inviteMatch;
+        const [invite] = await tx.select().from(invitations).where(and(eq(invitations.companyId, companyId), eq(invitations.id, id))).for("update");
+        const expired = !!invite && invite.expiresAt <= new Date();
+        if (!invite || invite.usedAt || invite.cancelledAt || (operation === "link" && expired)) return fail(404, "Pending invitation not found.");
+        if (operation === "link" && method === "POST") return { url: await shareUrl(invite) };
+        if (!operation && method === "PATCH") {
+          if (!isWorkspaceRole(body.role)) return fail(400, "Choose Admin, Editor or Viewer.");
+          if (body.role !== invite.role) {
+            await tx.update(invitations).set({ role: body.role }).where(eq(invitations.id, id));
+            await audit(tx, companyId, current.id, "invitation.role_changed", id);
+          }
+          return { ok: true };
+        }
+        if (!operation && method === "DELETE") {
+          await tx.update(invitations).set({ cancelledAt: new Date() }).where(eq(invitations.id, id));
+          await audit(tx, companyId, current.id, "invitation.cancelled", id);
+          return { ok: true };
+        }
+        if (operation === "resend" && method === "POST") {
+          const sent = await tx.select({ key: managedEmailJobs.key, status: managedEmailJobs.status }).from(managedEmailJobs)
+            .where(and(eq(managedEmailJobs.kind, "invitation"), eq(managedEmailJobs.subjectRef, id))).orderBy(managedEmailJobs.expiresAt);
+          const last = sent.at(-1);
+          if (last && !expired && (last.status === "pending" || last.status === "submitting")) { emailJob = last.key; return { ok: true, emailRequested: true }; }
+          const expiresAt = new Date(Date.now() + invitationLifetime);
+          await tx.update(invitations).set({ expiresAt, invitedBy: current.id }).where(eq(invitations.id, id));
+          const message = { to: invite.email, kind: "invitation", company: company.name, url: await shareUrl(invite), ...logo } as const;
+          if (mail.managed) {
+            emailJob = `wiki-invite-${id}-${sent.length + 1}`;
+            await stageManagedEmail(tx, mail.managed.secret, emailJob, id, message, expiresAt);
+          } else await mail.send(message);
+          await audit(tx, companyId, current.id, "invitation.sent_again", id);
+          return { ok: true, ...(mail.managed ? { emailRequested: true } : {}) };
+        }
+        return fail(404, "Not found.");
       }
       if (resource === "invitations" && method === "POST") {
         const email = emailField(body);
         const role = body.role === undefined ? "editor" : isWorkspaceRole(body.role) ? body.role : fail(400, "Choose Admin, Editor or Viewer.");
-        const [existing] = await tx.select().from(memberships).innerJoin(user, eq(memberships.userId, user.id)).where(and(eq(memberships.companyId, companyId), eq(user.email, email)));
-        if (existing) fail(409, "This person already has a membership, including any deactivated membership.");
+        const [existing] = await tx.select({ name: user.name }).from(memberships).innerJoin(user, eq(memberships.userId, user.id))
+          .where(and(eq(memberships.companyId, companyId), eq(user.email, email), eq(memberships.status, "active")));
+        if (existing) fail(409, `${existing.name} is already a member of this workspace.`);
+        const open = and(eq(invitations.companyId, companyId), eq(invitations.email, email), isNull(invitations.usedAt), isNull(invitations.cancelledAt));
         if (mail.managed) {
           const [previous] = await tx.select({ key: managedEmailJobs.key }).from(invitations)
             .innerJoin(managedEmailJobs, and(eq(managedEmailJobs.subjectRef, invitations.id), eq(managedEmailJobs.kind, "invitation")))
-            .where(and(eq(invitations.companyId, companyId), eq(invitations.invitedBy, current.id), eq(invitations.email, email),
-              eq(invitations.role, role), isNull(invitations.usedAt), gt(invitations.expiresAt, new Date()),
+            .where(and(open, eq(invitations.invitedBy, current.id), eq(invitations.role, role), gt(invitations.expiresAt, new Date()),
               inArray(managedEmailJobs.status, ["pending", "submitting", "queued", "accepted", "uncertain"])))
             .limit(1);
           if (previous) {
@@ -421,11 +576,15 @@ export function createApp(options: { db: Database; origin: string; secret: strin
             return { ok: true, emailRequested: true };
           }
         }
+        // One person has one invitation: a new one replaces what was sent before, so an old role cannot be used by accident.
+        for (const old of await tx.update(invitations).set({ cancelledAt: new Date() }).where(open).returning({ id: invitations.id })) {
+          await audit(tx, companyId, current.id, "invitation.cancelled", old.id);
+        }
         const token = randomBytes(32).toString("hex");
         const id = randomUUID();
-        const expiresAt = new Date(Date.now() + 48 * 60 * 60 * 1000);
+        const expiresAt = new Date(Date.now() + invitationLifetime);
         await tx.insert(invitations).values({ id, companyId, email, tokenHash: hash(token), role, invitedBy: current.id, expiresAt });
-        const message = { to: email, kind: "invitation", company: company.name, url: `${origin}/invite#token=${token}` } as const;
+        const message = { to: email, kind: "invitation", company: company.name, url: `${origin}/invite#token=${token}`, ...logo } as const;
         if (mail.managed) {
           emailJob = "wiki-invite-" + id;
           await stageManagedEmail(tx, mail.managed.secret, emailJob, id, message, expiresAt);
@@ -450,7 +609,9 @@ export function createApp(options: { db: Database; origin: string; secret: strin
         if (body.status === "deactivated") {
           await tx.select({ id: user.id }).from(user).where(eq(user.id, userId)).for("update");
           await tx.update(memberships).set({ status: "deactivated" }).where(and(eq(memberships.companyId, companyId), eq(memberships.userId, userId)));
-          await tx.delete(session).where(eq(session.userId, userId));
+          // Every request asks for the membership again, so this workspace is closed at once. Someone who is in another one stays signed in there.
+          const [elsewhere] = await tx.select({ companyId: memberships.companyId }).from(memberships).where(and(eq(memberships.userId, userId), eq(memberships.status, "active"))).limit(1);
+          if (!elsewhere) await tx.delete(session).where(eq(session.userId, userId));
           await tx.delete(groupMembers).where(and(eq(groupMembers.companyId, companyId), eq(groupMembers.userId, userId)));
           await audit(tx, companyId, current.id, "membership.deactivated", userId);
         } else if (body.role !== target.role) {
@@ -466,6 +627,44 @@ export function createApp(options: { db: Database; origin: string; secret: strin
         else await tx.insert(spaces).values({ id, companyId, name, createdBy: current.id });
         await audit(tx, companyId, current.id, resource === "groups" ? "group.created" : "space.created", id);
         return { id };
+      }
+      const placeMatch = resource.match(/^(groups|spaces)\/([^/]+)(?:\/(archive|restore))?$/);
+      if (placeMatch) {
+        const [, kind, id, operation] = placeMatch;
+        const table = kind === "groups" ? groups : spaces, noun = kind === "groups" ? "group" : "space";
+        const [place] = await tx.select({ name: table.name }).from(table).where(and(eq(table.companyId, companyId), eq(table.id, id))).for("update");
+        if (!place) return fail(404, `This ${noun} is not in your workspace.`);
+        if (!operation && method === "PATCH") {
+          const name = field(body, "name", 2, 80);
+          if (name !== place.name) {
+            await tx.update(table).set({ name }).where(and(eq(table.companyId, companyId), eq(table.id, id)));
+            await audit(tx, companyId, current.id, `${noun}.renamed`, id);
+          }
+          return { ok: true };
+        }
+        if (kind === "groups" && !operation && method === "DELETE") {
+          const held = await tx.select().from(pageGrants).where(and(eq(pageGrants.companyId, companyId), eq(pageGrants.principalType, "group"), eq(pageGrants.principalId, id)));
+          for (const grant of held) {
+            const others = grant.spaceId ? await tx.select({ id: pageGrants.id }).from(pageGrants).where(and(eq(pageGrants.companyId, companyId), eq(pageGrants.spaceId, grant.spaceId), ne(pageGrants.id, grant.id))).limit(1) : [];
+            // A space without any entry is open to everyone, so its last entry passes to the administrator.
+            if (grant.spaceId && !others.length) await tx.update(pageGrants).set({ principalType: "user", principalId: current.id, role: "editor" }).where(eq(pageGrants.id, grant.id));
+            else await tx.delete(pageGrants).where(eq(pageGrants.id, grant.id));
+          }
+          await tx.delete(groupMembers).where(and(eq(groupMembers.companyId, companyId), eq(groupMembers.groupId, id)));
+          await tx.delete(groups).where(and(eq(groups.companyId, companyId), eq(groups.id, id)));
+          await audit(tx, companyId, current.id, "group.removed", `${id}:${place.name}`);
+          return { ok: true };
+        }
+        if (kind === "spaces" && operation && method === "POST") {
+          if (operation === "archive") {
+            const count = await tx.$count(pages, and(eq(pages.companyId, companyId), eq(pages.spaceId, id), isNull(pages.archivedAt)));
+            if (count) return fail(409, `This space still has ${count} ${count === 1 ? "page" : "pages"}. Move or archive ${count === 1 ? "it" : "them"} first.`);
+          }
+          await tx.update(spaces).set({ archivedAt: operation === "archive" ? new Date() : null }).where(and(eq(spaces.companyId, companyId), eq(spaces.id, id)));
+          await audit(tx, companyId, current.id, operation === "archive" ? "space.archived" : "space.restored", id);
+          return { ok: true };
+        }
+        return fail(404, "Not found.");
       }
       const groupMatch = resource.match(/^groups\/([^/]+)\/members\/([^/]+)$/);
       if (groupMatch && (method === "POST" || method === "DELETE")) {

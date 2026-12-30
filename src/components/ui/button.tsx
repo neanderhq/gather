@@ -8,13 +8,13 @@ const buttonVariants = cva(
   {
     variants: {
       variant: {
-        default: "family-primary bg-primary text-primary-foreground hover:bg-primary-hover active:bg-primary-active",
+        default: "bg-primary text-primary-foreground hover:bg-primary-hover active:bg-primary-active",
         destructive:
           "bg-destructive text-destructive-foreground hover:brightness-95 focus-visible:ring-ring",
         outline:
           "border bg-background shadow-xs hover:bg-accent hover:text-accent-foreground dark:border-input dark:bg-input/30 dark:hover:bg-input/50",
         secondary:
-          "family-secondary bg-secondary text-secondary-foreground hover:bg-secondary/80",
+          "bg-secondary text-secondary-foreground hover:bg-secondary/80",
         ghost:
           "hover:bg-accent hover:text-accent-foreground dark:hover:bg-accent/50",
         link: "text-primary underline-offset-4 hover:underline",
@@ -54,6 +54,7 @@ function Button({
       data-slot="button"
       data-variant={variant}
       data-size={size}
+      data-action={variant === "default" ? "primary" : variant === "outline" || variant === "secondary" ? "secondary" : undefined}
       className={cn(buttonVariants({ variant, size, className }))}
       {...props}
     />

@@ -1,5 +1,6 @@
 import { and, asc, desc, eq, gte, ilike, inArray, isNull, lte, or, sql, type SQL } from "drizzle-orm";
-import { pageTags, pages, spaces } from "./schema.ts";
+import { randomUUID } from "node:crypto";
+import { auditEvents, pageTags, pages, spaces } from "./schema.ts";
 import { bodyOf, fail, json } from "./http.ts";
 import { visibleRoles } from "./permissions.ts";
 import { blockTexts } from "./anchors.ts";
@@ -48,6 +49,19 @@ export async function tagListRoute({ db, companyId, userId }: RouteContext) {
   return json({ tags: rows });
 }
 
+// PATCH tags/:tag { name } renames a tag on every page, DELETE removes it from every page. Administrators only.
+export async function tagRoute({ db, request, method, companyId, userId, admin }: RouteContext & { admin: boolean }, value: string) {
+  if (!admin) return fail(403, "Only admins can change tags for everyone.");
+  const from = normalizeTag(value), to = method === "PATCH" ? normalizeTag((await bodyOf(request)).name) : null;
+  await db.transaction(async tx => {
+    const used = await tx.delete(pageTags).where(and(eq(pageTags.companyId, companyId), eq(pageTags.tag, from))).returning({ pageId: pageTags.pageId });
+    if (!used.length) fail(404, "This tag is not used any more.");
+    if (to) await tx.insert(pageTags).values(used.map(({ pageId }) => ({ companyId, pageId, tag: to }))).onConflictDoNothing();
+    await tx.insert(auditEvents).values({ id: randomUUID(), companyId, actor: userId, action: to ? "tag.renamed" : "tag.removed", target: to ? `${from} → ${to}` : from });
+  });
+  return json({ ok: true });
+}
+
 // Pages saved before migration 0004 have no search text yet; compute it once, on first search.
 async function fillSearchText(db: Db, companyId: string) {
   const missing = await db.select({ id: pages.id, content: pages.content }).from(pages).where(and(eq(pages.companyId, companyId), isNull(pages.searchText)));
@@ -57,9 +71,11 @@ async function fillSearchText(db: Db, companyId: string) {
 function snippetOf(text: string, query: string) {
   const clean = text.replace(/\s+/g, " ").trim();
   if (!query) return clean.slice(0, 160);
-  const at = clean.toLowerCase().indexOf(query.toLowerCase());
-  if (at < 0) return clean.slice(0, 160);
-  const start = Math.max(0, at - 60), end = Math.min(clean.length, at + query.length + 100);
+  // Where the words stand together, or else where the first of them is.
+  const text_ = clean.toLowerCase(), found = [query, ...query.split(" ")].map(word => ({ word, at: text_.indexOf(word.toLowerCase()) })).find(match => match.at >= 0);
+  if (!found) return clean.slice(0, 160);
+  // From the beginning of a word.
+  const from = Math.max(0, found.at - 60), space = from ? clean.indexOf(" ", from) + 1 : 0, start = space > found.at ? from : space, end = Math.min(clean.length, found.at + found.word.length + 100);
   return `${start > 0 ? "…" : ""}${clean.slice(start, end)}${end < clean.length ? "…" : ""}`;
 }
 
@@ -70,7 +86,8 @@ function dateParam(value: string | null, key: string) {
 }
 
 // GET search?q=&ownerId=&spaceId=(id|company)&tag=&updatedAfter=&updatedBefore=&limit=&offset=
-// Case-insensitive match on title or body text. Title matches come first, then the most recently updated.
+// Every word has to be in the title or the text, in any order. Pages with all words in the title come first, then the most
+// recently updated. ownerId, spaceId and tag take several values, separated by commas.
 export async function searchRoute({ db, request, companyId, userId }: RouteContext) {
   const params = new URL(request.url).searchParams;
   const q = (params.get("q") ?? "").replace(/\s+/g, " ").trim();
@@ -83,13 +100,14 @@ export async function searchRoute({ db, request, companyId, userId }: RouteConte
   const ids = [...(await visibleRoles(db, companyId, userId)).keys()];
   if (!ids.length) return json({ results: [], total: 0, limit, offset });
   await fillSearchText(db, companyId);
-  const pattern = `%${escapeLike(q)}%`;
+  const words = [...new Set(q.toLowerCase().split(" ").filter(Boolean))].slice(0, 12).map(word => `%${escapeLike(word)}%`);
+  const list = (key: string) => (params.get(key) ?? "").split(",").map(value => value.trim().slice(0, 64)).filter(Boolean).slice(0, 50);
   const filters: (SQL | undefined)[] = [eq(pages.companyId, companyId), isNull(pages.archivedAt), inArray(pages.id, ids)];
-  if (q) filters.push(or(ilike(pages.title, pattern), ilike(pages.searchText, pattern)));
-  const ownerId = params.get("ownerId"), spaceId = params.get("spaceId"), tagParam = params.get("tag");
-  if (ownerId) filters.push(eq(pages.ownerId, ownerId.slice(0, 64)));
-  if (spaceId) filters.push(spaceId === "company" ? isNull(pages.spaceId) : eq(pages.spaceId, spaceId.slice(0, 64)));
-  if (tagParam) filters.push(sql`exists (select 1 from ${pageTags} where ${pageTags.companyId} = ${pages.companyId} and ${pageTags.pageId} = ${pages.id} and ${pageTags.tag} = ${normalizeTag(tagParam)})`);
+  for (const word of words) filters.push(or(ilike(pages.title, word), ilike(pages.searchText, word)));
+  const owners = list("ownerId"), places = list("spaceId"), tags = list("tag").map(normalizeTag);
+  if (owners.length) filters.push(inArray(pages.ownerId, owners));
+  if (places.length) filters.push(or(places.includes("company") ? isNull(pages.spaceId) : undefined, inArray(pages.spaceId, places)));
+  if (tags.length) filters.push(inArray(pages.id, db.select({ id: pageTags.pageId }).from(pageTags).where(and(eq(pageTags.companyId, companyId), inArray(pageTags.tag, tags)))));
   if (after) filters.push(gte(pages.updatedAt, after));
   if (before) filters.push(lte(pages.updatedAt, before));
   const where = and(...filters);
@@ -97,7 +115,7 @@ export async function searchRoute({ db, request, companyId, userId }: RouteConte
   const rows = await db.select({ id: pages.id, title: pages.title, slug: pages.slug, spaceId: pages.spaceId, spaceName: spaces.name, ownerId: pages.ownerId,
     updatedAt: pages.updatedAt, searchText: pages.searchText }).from(pages)
     .leftJoin(spaces, and(eq(spaces.companyId, pages.companyId), eq(spaces.id, pages.spaceId))).where(where)
-    .orderBy(...(q ? [desc(ilike(pages.title, pattern))] : []), desc(pages.updatedAt), asc(pages.id)).limit(limit).offset(offset);
+    .orderBy(...(words.length ? [desc(and(...words.map(word => ilike(pages.title, word)))!)] : []), desc(pages.updatedAt), asc(pages.id)).limit(limit).offset(offset);
   const names = await memberNames(db, companyId);
   const tagRows = rows.length ? await db.select({ pageId: pageTags.pageId, tag: pageTags.tag }).from(pageTags)
     .where(and(eq(pageTags.companyId, companyId), inArray(pageTags.pageId, rows.map(row => row.id)))).orderBy(asc(pageTags.tag)) : [];

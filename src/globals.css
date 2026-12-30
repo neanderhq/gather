@@ -3,6 +3,8 @@
 
 /* Include copied primitives when this stylesheet lives in app/ or src/. */
 @source "./components";
+/* The editor draws its menus, toolbars and comments with these classes. */
+@source "../node_modules/@blocknote/shadcn/dist/blocknote-shadcn.js";
 @source "../components";
 
 @custom-variant dark (&:is(.dark *));
@@ -76,6 +78,7 @@
 }
 
 :root {
+  --product-mark: #1e40af;
   --brand-accent: #2563eb;
   --background: #ffffff;
   --foreground: #18181b;

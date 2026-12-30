@@ -1,11 +1,11 @@
-import { api, apiPathSegment, ApiError } from "./api";
+import { api, apiPathSegment, ApiError, noticeSession } from "./api.ts";
 import { uuidPattern } from "../server/page-reference.ts";
 
 // Typed client for the Step 2 page routes in server/pages.ts. The server decides access; these helpers only shape requests.
 export type PageRole = "editor" | "commenter" | "viewer";
 export type Block = Record<string, unknown>;
 export type TreePage = { id: string; parentId: string | null; spaceId: string | null; title: string; slug: string; position: number; inherits: boolean; updatedAt: string; role: PageRole };
-export type PageLink = { id: string; title: string; spaceId: string | null };
+export type PageLink = { id: string; title: string; spaceId: string | null; /** Only in the list of pages opened last. */ visitedAt?: string };
 export type PageDetail = {
   id: string; title: string; slug: string; spaceId: string | null; parentId: string | null; ownerId: string;
   content: Block[]; revision: number; inherits: boolean; updatedAt: string; role: PageRole; favorite: boolean;
@@ -19,6 +19,11 @@ export type Conflict = { message: string; current: { revision: number; content: 
 export type ArchivedPage = { id: string; title: string; spaceId: string | null; archivedAt: string };
 export type PageTemplate = { id: string; name: string; description: string; title: string };
 
+/** What everyone with the link sees. `url` is missing for links made before they were kept. */
+export type PublicPage = { published: false } | { published: true; url: string | null; publishedAt: string; current: boolean };
+
+export const maxUploadBytes = 10 * 1024 * 1024;
+
 export class ConflictError extends Error {
   conflict: Conflict;
   constructor(conflict: Conflict) { super(conflict.message); this.conflict = conflict; }
@@ -27,6 +32,7 @@ export class ConflictError extends Error {
 export function pagesApi(companyId: string) {
   const base = `/api/companies/${apiPathSegment(companyId)}`;
   return {
+    companyId,
     tree: () => api<{ pages: TreePage[] }>(`${base}/pages`),
     favorites: () => api<{ pages: PageLink[] }>(`${base}/favorites`),
     recent: () => api<{ pages: PageLink[] }>(`${base}/recent`),
@@ -37,8 +43,9 @@ export function pagesApi(companyId: string) {
       const path = uuidPattern.test(reference) ? segment : `by-slug/${segment}`;
       return api<{ page: PageDetail; breadcrumbs: { id: string; title: string }[] }>(`${base}/pages/${path}`);
     },
-    publicSnapshotStatus: (id: string) => api<{ published: boolean }>(`${base}/pages/${apiPathSegment(id)}/public-snapshot`),
-    publishSnapshot: (id: string) => api<{ published: true; url: string }>(`${base}/pages/${apiPathSegment(id)}/public-snapshot`, "POST", {}),
+    publicSnapshotStatus: (id: string) => api<PublicPage>(`${base}/pages/${apiPathSegment(id)}/public-snapshot`),
+    publishSnapshot: (id: string, newLink = false) => api<{ published: true; url: string }>(`${base}/pages/${apiPathSegment(id)}/public-snapshot`, "POST", { newLink }),
+    updateSnapshot: (id: string) => api<{ ok: true }>(`${base}/pages/${apiPathSegment(id)}/public-snapshot`, "PUT", {}),
     revokeSnapshot: (id: string) => api<{ ok: true; published: false }>(`${base}/pages/${apiPathSegment(id)}/public-snapshot`, "DELETE", {}),
     templates: () => api<{ templates: PageTemplate[] }>(`${base}/templates`),
     create: (body: { title?: string; parentId?: string | null; spaceId?: string | null; templateId?: string }) => api<{ id: string; slug: string }>(`${base}/pages`, "POST", body),
@@ -49,6 +56,7 @@ export function pagesApi(companyId: string) {
       catch { throw new ApiError("Could not reach the workspace server. Please try again.", 0); }
       if (!response.ok) {
         const data = await response.json().catch(() => ({}));
+        noticeSession(response.status, base);
         throw new ApiError(data.message || "Markdown export failed.", response.status);
       }
       return response.blob();
@@ -59,6 +67,7 @@ export function pagesApi(companyId: string) {
     saveAccess: (target: SharingTarget, body: { inherits: boolean; grants: Grant[]; confirmSelfLockout: boolean }) => api<{ ok: true }>(`${base}/${target.kind === "page" ? "pages" : "spaces"}/${apiPathSegment(target.id)}/grants`, "PUT", body),
     moveImpact: (id: string, body: { parentId: string | null; spaceId: string | null }) => api<{ changed: boolean; token: string }>(`${base}/pages/${apiPathSegment(id)}/move-impact`, "POST", body),
     move: (id: string, body: { parentId: string | null; spaceId?: string | null; beforeId?: string; accessAcknowledgement?: string }) => api<{ ok: true }>(`${base}/pages/${apiPathSegment(id)}/move`, "POST", body),
+    discard: (id: string) => api<{ gone: boolean }>(`${base}/pages/${apiPathSegment(id)}`, "DELETE", {}),
     archive: (id: string) => api<{ ok: true }>(`${base}/pages/${apiPathSegment(id)}/archive`, "POST", {}),
     restore: (id: string) => api<{ id: string }>(`${base}/pages/${apiPathSegment(id)}/restore`, "POST", {}),
     favorite: (id: string, on: boolean) => api<{ ok: true }>(`${base}/favorites/${apiPathSegment(id)}`, on ? "PUT" : "DELETE", {}),
@@ -67,15 +76,19 @@ export function pagesApi(companyId: string) {
       const response = await fetch(`${base}/pages/${apiPathSegment(id)}/content`, { method: "PUT", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ content, baseRevision }) })
         .catch(() => { throw new ApiError("You seem to be offline. Your changes are kept here.", 0); });
       const data = await response.json().catch(() => ({}));
+      noticeSession(response.status, base);
       if (response.status === 409 && data.current) throw new ConflictError(data as Conflict);
       if (!response.ok) throw new ApiError(data.message || "Your changes could not be saved.", response.status);
       return data as { revision: number; content: Block[] };
     },
     // Uploads go to the authorized attachment route; the returned URL only works for people who can view the page.
     async upload(id: string, file: File) {
+      if (file.size > maxUploadBytes) throw new ApiError("This file is too large. Files can be up to 10 MB.", 413);
+      if (!file.size) throw new ApiError("This file is empty.", 400);
       const response = await fetch(`${base}/pages/${apiPathSegment(id)}/attachments`, { method: "POST", credentials: "same-origin", headers: { "Content-Type": file.type || "application/octet-stream", "X-File-Name": encodeURIComponent(file.name) }, body: file })
         .catch(() => { throw new ApiError("The file could not be uploaded. Check your connection and try again.", 0); });
       const data = await response.json().catch(() => ({}));
+      noticeSession(response.status, base);
       if (!response.ok) throw new ApiError(data.message || "The file could not be uploaded.", response.status);
       return data as { id: string; url: string; filename: string; mimeType: string; size: number };
     },

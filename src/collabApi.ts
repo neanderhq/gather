@@ -87,12 +87,14 @@ export function collabApi(companyId: string) {
     backlinks: (id: string) => api<{ pages: LinkedPage[] }>(`${page(id)}/backlinks`),
     pageTags: (id: string) => api<{ tags: string[] }>(`${page(id)}/tags`),
     updateTags: (id: string, tags: string[]) => api<{ tags: string[] }>(`${page(id)}/tags`, "PUT", { tags }),
-    search: (filters: SearchFilters, limit = 50) => {
-      const params = new URLSearchParams({ limit: String(limit) });
+    search: (filters: SearchFilters, limit = 50, offset = 0) => {
+      const params = new URLSearchParams({ limit: String(limit), ...(offset ? { offset: String(offset) } : {}) });
       for (const [key, value] of Object.entries(filters)) if (value) params.set(key, value);
       return api<{ results: SearchResult[]; total: number }>(`${base}/search?${params}`);
     },
     tags: () => api<{ tags: { tag: string; count: number }[] }>(`${base}/tags`),
+    renameTag: (tag: string, name: string) => api<{ ok: true }>(`${base}/tags/${apiPathSegment(tag)}`, "PATCH", { name }),
+    removeTag: (tag: string) => api<{ ok: true }>(`${base}/tags/${apiPathSegment(tag)}`, "DELETE", {}),
     reviewDue: (mine = false) => api<{ pages: ReviewDuePage[] }>(`${base}/review-due${mine ? "?mine=1" : ""}`),
     notifications: () => api<{ notifications: Notification[]; unread: number }>(`${base}/notifications`),
     auditLog: (offset = 0, limit = 25) => api<{ events: AuditEvent[]; total: number; limit: number; offset: number }>(`${base}/audit-log?${new URLSearchParams({ offset: String(offset), limit: String(limit) })}`),
@@ -107,5 +109,5 @@ export type CollabApi = ReturnType<typeof collabApi>;
 export function when(value: string | null | undefined) {
   if (!value) return "";
   const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? "" : date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+  return Number.isNaN(date.getTime()) ? "" : `${date.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}, ${date.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}`;
 }

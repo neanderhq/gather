@@ -1,10 +1,11 @@
 import { createHash } from "node:crypto";
-import { and, asc, eq, gt, inArray, like, lte } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, isNull, like, lte } from "drizzle-orm";
 import type { Database, Transaction } from "./database.ts";
 import { decryptInvitationToken, encryptInvitationToken } from "./invitations.ts";
 import { managedEmailJobs, invitations, memberships, notifications, pages, user, verification } from "./schema.ts";
 import { effectiveRole } from "./permissions.ts";
 import { reviewState } from "./review.ts";
+import { wantsEmail } from "./preferences.ts";
 import { EmailApiError, type EmailReceipt, type ManagedEmailApi } from "./managed-email-api.ts";
 import { formattedEmail, type Mail, type MailProvider } from "./mail.ts";
 
@@ -42,8 +43,10 @@ export async function stageManagedEmail(db: Database | Transaction, secret: stri
 }
 
 export async function outstandingReset(db: Transaction, actorId: string, now: Date) {
+  // A repeated press within a minute is the same request. After that the person really wants another email.
   const tokens = await db.select({ identifier: verification.identifier }).from(verification).where(and(
     eq(verification.value, actorId), like(verification.identifier, "reset-password:%"), gt(verification.expiresAt, now),
+    gt(verification.createdAt, new Date(now.getTime() - minute)),
   ));
   const keys = tokens.map(row => passwordResetEmailKey(row.identifier.slice("reset-password:".length)));
   if (!keys.length) return;
@@ -54,10 +57,19 @@ export async function outstandingReset(db: Transaction, actorId: string, now: Da
   return existing?.key;
 }
 
+// People who are in a workspace, or are invited (back) to one, can set a new password.
+async function mayRecover(db: Database | Transaction, userId: string, email: string, now: Date) {
+  const [member] = await db.select({ id: memberships.userId }).from(memberships).where(and(eq(memberships.userId, userId), eq(memberships.status, "active"))).limit(1);
+  if (member) return true;
+  const [invite] = await db.select({ id: invitations.id }).from(invitations)
+    .where(and(eq(invitations.email, email), isNull(invitations.usedAt), isNull(invitations.cancelledAt), gt(invitations.expiresAt, now))).limit(1);
+  return Boolean(invite);
+}
+
 async function permitted(db: Database | Transaction, job: Job, to: string, url: string, now: Date) {
   if (job.kind === "invitation") {
     const [row] = await db.select().from(invitations).where(eq(invitations.id, job.subjectRef));
-    if (!row || row.email !== to || row.usedAt || row.expiresAt <= now) return false;
+    if (!row || row.email !== to || row.usedAt || row.cancelledAt || row.expiresAt <= now) return false;
     const [admin] = await db.select({ id: memberships.userId }).from(memberships).where(and(
       eq(memberships.companyId, row.companyId), eq(memberships.userId, row.invitedBy),
       eq(memberships.status, "active"), eq(memberships.role, "admin"),
@@ -69,9 +81,8 @@ async function permitted(db: Database | Transaction, job: Job, to: string, url: 
     if (!token) return false;
     const [row] = await db.select({ id: user.id }).from(verification)
       .innerJoin(user, and(eq(verification.value, user.id), eq(user.email, to)))
-      .innerJoin(memberships, and(eq(memberships.userId, user.id), eq(memberships.status, "active")))
       .where(and(eq(verification.identifier, "reset-password:" + token), eq(user.id, job.subjectRef), gt(verification.expiresAt, now))).limit(1);
-    return Boolean(row);
+    return Boolean(row) && await mayRecover(db, job.subjectRef, to, now);
   }
   const [row] = await db.select({
     companyId: notifications.companyId, recipientId: notifications.recipientId,
@@ -82,6 +93,7 @@ async function permitted(db: Database | Transaction, job: Job, to: string, url: 
     .innerJoin(pages, and(eq(pages.id, notifications.pageId), eq(pages.companyId, notifications.companyId)))
     .where(eq(notifications.id, job.subjectRef));
   if (!row || row.archivedAt || row.email !== to || !await effectiveRole(db, row.companyId, row.recipientId, row.pageId)) return false;
+  if (!await wantsEmail(db, row.recipientId, job.kind === "review-reminder" ? "review" : "mention")) return false;
   if (job.kind !== "review-reminder") return true;
   const review = reviewState(row, now);
   return review.due && row.dedupeKey === `review_due:${row.pageId}:${review.dueAt!.toISOString()}`;

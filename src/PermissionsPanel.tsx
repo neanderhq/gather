@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useState } from "react";
+import { UsersRound, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
@@ -6,61 +7,63 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import type { Workspace } from "./api";
 import type { AccessSummary, Grant, PageRole, PagesApi, SharingTarget } from "./pagesApi";
-import { availablePrincipals, emptyGrantMessage, sharingPrincipals } from "./sharingModel";
+import { Problem, SearchSelect } from "./controls";
+import { GroupAvatar } from "./house/group-avatar";
+import { InitialsAvatar } from "./house/initials-avatar";
+import { PendingLabel } from "./house/motion";
 import { PermissionDetails } from "./PermissionDetails";
-import { useNotionThemeClass } from "@/neander-design-pack/notion/0.1.0/ui/theme";
+import { errorMessage, LoadingRows, tapIcon } from "./shell";
+import { availablePrincipals, emptyGrantMessage, grantLabel, sharingPrincipals } from "./sharingModel";
+import { toast } from "./toast";
 
-const roles: PageRole[] = ["editor", "commenter", "viewer"];
-function PermissionSelectContent({ children }: { children: ReactNode }) {
-  const theme = useNotionThemeClass();
-  return <SelectContent className={`notion-pack ${theme} pw-permission-select`} data-ui-pack="notion">{children}</SelectContent>;
-}
+const roles: PageRole[] = ["viewer", "commenter", "editor"];
+const Face = ({ type, id, name }: { type: string; id: string; name: string }) => type === "group" ? <GroupAvatar id={id} name={name} icon={UsersRound} size="small"/> : <InitialsAvatar id={id} name={name} size="small"/>;
+
 export function PermissionsPanel({ api, target, members, groups, onClose, onSaved }: { api: PagesApi; target: SharingTarget; members: Workspace["members"]; groups: Workspace["groups"]; onClose: () => void; onSaved: () => Promise<void> }) {
-  const theme = useNotionThemeClass();
-  const returnFocus = useRef(typeof document === "undefined" ? null : document.activeElement);
-  const [summary, setSummary] = useState<AccessSummary | null>(null), [error, setError] = useState("");
-  const [inherits, setInherits] = useState(true), [grants, setGrants] = useState<Grant[]>([]), [principal, setPrincipal] = useState("");
+  const [summary, setSummary] = useState<AccessSummary | null>(null), [error, setError] = useState(""), [attempt, setAttempt] = useState(0);
+  const [inherits, setInherits] = useState(true), [grants, setGrants] = useState<Grant[]>([]), [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false), [confirmed, setConfirmed] = useState(false), [needsConfirmation, setNeedsConfirmation] = useState(false);
   const principals = sharingPrincipals(members, groups);
-  const label = (grant: Grant) => principals.find(entry => entry.type === grant.principalType && entry.id === grant.principalId)?.name ?? grant.name ?? "Unavailable principal";
+  const label = (grant: Grant) => principals.find(entry => entry.type === grant.principalType && entry.id === grant.principalId)?.name ?? grant.name ?? "Somebody who left";
   useEffect(() => {
     let active = true;
-    api.access(target).then(value => { if (active) { setSummary(value); setInherits(value.inherits); setGrants(value.grants); } }).catch(failure => { if (active) setError(failure instanceof Error ? failure.message : "Could not load permissions."); });
+    setError("");
+    api.access(target).then(value => { if (active) { setSummary(value); setInherits(value.inherits); setGrants(value.grants); } }).catch(failure => { if (active) setError(errorMessage(failure)); });
     return () => { active = false; };
-  }, [api, target]);
-  function changed() { setConfirmed(false); setNeedsConfirmation(false); setError(""); }
+  }, [api, target, attempt]);
+  function changed() { setDirty(true); setConfirmed(false); setNeedsConfirmation(false); setError(""); }
   async function save() {
     setBusy(true); setError("");
     try { await api.saveAccess(target, { inherits, grants: inherits && target.kind === "page" ? [] : grants, confirmSelfLockout: confirmed }); }
     catch (failure) {
-      const text = failure instanceof Error ? failure.message : "Permissions could not be saved.";
-      setError(text); setNeedsConfirmation(text.includes("Confirm self-lockout")); setBusy(false); return;
+      const own = errorMessage(failure).includes("Confirm self-lockout");
+      setNeedsConfirmation(own); if (!own) setError(errorMessage(failure)); setBusy(false); return;
     }
-    try { await onSaved(); onClose(); }
-    catch { setError("Permissions were saved, but the workspace could not refresh. Close this panel and reload before continuing."); }
-    finally { setBusy(false); }
+    toast("Saved. The people you chose can open it now.");
+    // The change is stored. A list that could not be loaded again is no reason to say it was not.
+    try { await onSaved(); } catch { toast("The page list could not be refreshed. Reload the window to see the change.", { problem: true }); }
+    onClose();
   }
-  const explicit = target.kind === "space" || !inherits;
-  return <Dialog open onOpenChange={open => { if (!open && !busy) onClose(); }}><DialogContent className={`notion-pack ${theme} pw-permissions`} data-ui-pack="notion" showCloseButton={!busy} onCloseAutoFocus={event => { if (returnFocus.current instanceof HTMLElement && returnFocus.current.isConnected) { event.preventDefault(); returnFocus.current.focus(); } }}>
-    <DialogHeader><DialogTitle>Share / Permissions</DialogTitle><DialogDescription>{target.name} · Private workspace access, not public publishing.</DialogDescription></DialogHeader>
+  const own = target.kind === "space" || !inherits, manage = !!summary?.canManage;
+  return <Dialog open onOpenChange={open => { if (!open && !busy) onClose(); }}><DialogContent className="pw-permissions" data-motion="dialog" showCloseButton={!busy}>
+    <DialogHeader><DialogTitle>{manage ? `Share “${target.name}”` : `Who can open “${target.name}”`}</DialogTitle><DialogDescription>Only people in this workspace.</DialogDescription></DialogHeader>
     <div className="pw-permissions-body">
-    {!summary && !error && <p role="status">Loading permissions…</p>}
-    {summary && <>
-      <PermissionDetails summary={summary} kind={target.kind} inherits={inherits} label={label}/>
-      {target.kind === "page" && <>
-        <div className="wiki-form-field"><Label htmlFor="permission-mode">Access settings</Label><Select value={inherits ? "inherit" : "explicit"} disabled={!summary.canManage || busy} onValueChange={value => { setInherits(value === "inherit"); changed(); }}><SelectTrigger id="permission-mode"><SelectValue/></SelectTrigger><PermissionSelectContent><SelectItem value="inherit">Use inheritance</SelectItem><SelectItem value="explicit">Explicit override</SelectItem></PermissionSelectContent></Select></div>
+      {!summary && !error && <LoadingRows rows={3} label="Loading who can open it"/>}
+      {summary && <>
+        {target.kind === "page" && manage && <div className="grid gap-2"><Label htmlFor="permission-mode">Who can open it</Label><Select value={inherits ? "inherit" : "chosen"} disabled={busy} onValueChange={value => { setInherits(value === "inherit"); changed(); }}><SelectTrigger id="permission-mode" className="w-full"><SelectValue/></SelectTrigger><SelectContent className="pw-permission-select"><SelectItem value="inherit">Same as the place it is in</SelectItem><SelectItem value="chosen">Only people I choose</SelectItem></SelectContent></Select></div>}
+        <PermissionDetails summary={summary} kind={target.kind} inherits={inherits} label={label}/>
+        {own && manage && <section className="grid gap-3" aria-label="People and groups">
+          <SearchSelect className="w-full" label="Add people or groups" placeholder="Add people or groups" noun="people and groups" value="" disabled={busy} options={availablePrincipals(principals, grants).map(entry => ({ value: entry.key, label: entry.name, note: entry.note, picture: <Face type={entry.type} id={entry.id} name={entry.name}/> }))}
+            onChange={key => { const entry = principals.find(value => value.key === key); if (entry) { setGrants([...grants, { principalType: entry.type, principalId: entry.id, role: "viewer" }]); changed(); } }}/>
+          <ul className="pw-permission-list">{grants.map((grant, index) => <li key={`${grant.principalType}:${grant.principalId}`}><Face type={grant.principalType} id={grant.principalId} name={label(grant)}/><span>{label(grant)}</span>
+            <Select value={grant.role} disabled={busy} onValueChange={role => { setGrants(grants.map((entry, position) => position === index ? { ...entry, role: role as PageRole } : entry)); changed(); }}><SelectTrigger size="sm" aria-label={`Access for ${label(grant)}`}><SelectValue/></SelectTrigger><SelectContent className="pw-permission-select">{roles.map(role => <SelectItem key={role} value={role}>{grantLabel(role)}</SelectItem>)}</SelectContent></Select>
+            <Button variant="ghost" size="icon-sm" className={tapIcon} disabled={busy} aria-label={`Remove ${label(grant)}`} title="Remove" onClick={() => { setGrants(grants.filter((_, position) => position !== index)); changed(); }}><X aria-hidden="true"/></Button></li>)}</ul>
+          {!grants.length && <p role="status">{emptyGrantMessage(target.kind)}</p>}
+        </section>}
       </>}
-      {explicit && summary.canManage && <section className="wiki-form" aria-label="Explicit permissions">
-        <Label htmlFor="permission-principal">Add user or group</Label><div className="pw-permission-add"><Select value={principal} disabled={busy} onValueChange={setPrincipal}><SelectTrigger id="permission-principal"><SelectValue placeholder="Select a user or group"/></SelectTrigger><PermissionSelectContent>{availablePrincipals(principals, grants).map(entry => <SelectItem key={entry.key} value={entry.key}>{entry.name}</SelectItem>)}</PermissionSelectContent></Select><Button variant="outline" disabled={!principal || busy} onClick={() => { const entry = principals.find(value => value.key === principal); if (entry && !grants.some(grant => grant.principalType === entry.type && grant.principalId === entry.id)) { setGrants([...grants, { principalType: entry.type, principalId: entry.id, role: "viewer" }]); setPrincipal(""); changed(); } }}>Add</Button></div>
-        <ul className="pw-permission-list">{grants.map((grant, index) => <li key={`${grant.principalType}:${grant.principalId}`}><span>{label(grant)}</span><Select value={grant.role} disabled={busy} onValueChange={role => { setGrants(grants.map((entry, position) => position === index ? { ...entry, role: role as PageRole } : entry)); changed(); }}><SelectTrigger aria-label={`Role for ${label(grant)}`}><SelectValue/></SelectTrigger><PermissionSelectContent>{roles.map(role => <SelectItem key={role} value={role}>{role}</SelectItem>)}</PermissionSelectContent></Select><Button variant="ghost" disabled={busy} aria-label={`Remove ${label(grant)}`} onClick={() => { setGrants(grants.filter((_, position) => position !== index)); changed(); }}>Remove</Button></li>)}</ul>
-        {!grants.length && <p role="status">{emptyGrantMessage(target.kind)}</p>}
-      </section>}
-      {!summary.canManage && <p>Individual permission entries are visible only to permission managers.</p>}
-      <p>Workspace Viewers never gain editing or commenting rights from a grant. Sharing changes do not revoke public snapshots: existing snapshot links remain public until revoked using the separate publishing controls.</p>
-    </>}
-    {error && <div className="wiki-notice" role="alert">{error}</div>}
-    {needsConfirmation && <label className="pw-permission-confirm"><Checkbox checked={confirmed} disabled={busy} onCheckedChange={value => setConfirmed(value === true)}/>I understand I may lose access and may be unable to undo this change myself. Active workspace administrators retain edit access.</label>}
+      {error && <Problem retry={summary ? undefined : () => setAttempt(value => value + 1)}>{error}</Problem>}
+      {needsConfirmation && <label className="pw-permission-confirm"><Checkbox className="mt-0.5" checked={confirmed} disabled={busy} onCheckedChange={value => setConfirmed(value === true)}/><span>After this I may not be able to open it myself, and only an admin or editor can change it back. Save it anyway.</span></label>}
     </div>
-    <DialogFooter><Button variant="outline" disabled={busy} onClick={onClose}>{summary?.canManage ? "Cancel" : "Close"}</Button>{summary?.canManage && <Button disabled={busy || (needsConfirmation && !confirmed)} onClick={() => void save()}>{busy ? "Saving…" : "Save permissions"}</Button>}</DialogFooter>
+    <DialogFooter><Button variant="outline" disabled={busy} onClick={onClose}>{manage ? "Cancel" : "Close"}</Button>{manage && <Button disabled={busy || !dirty || (needsConfirmation && !confirmed)} aria-busy={busy} onClick={() => void save()}><PendingLabel busy={busy} label="Save" pending="Saving…"/></Button>}</DialogFooter>
   </DialogContent></Dialog>;
 }

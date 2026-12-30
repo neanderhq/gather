@@ -12,8 +12,8 @@ import { availablePrincipals, emptyGrantMessage, moveNeedsReview, sharingPrincip
 
 test("sharing UI offers active users and groups without duplicating selected entries", () => {
   const principals = sharingPrincipals([
-    { userId: "active", name: "Active user", email: "active@example.test", role: "viewer", status: "active" },
-    { userId: "removed", name: "Removed user", email: "removed@example.test", role: "editor", status: "deactivated" },
+    { userId: "active", name: "Active user", email: "active@example.test", role: "viewer", status: "active", joinedAt: "2026-01-01T00:00:00Z", picture: null },
+    { userId: "removed", name: "Removed user", email: "removed@example.test", role: "editor", status: "deactivated", joinedAt: "2026-01-01T00:00:00Z", picture: null },
   ], [{ id: "team", name: "Team group" }]);
   assert.deepEqual(principals.map(entry => entry.key), ["user:active", "group:team"]);
   assert.deepEqual(availablePrincipals(principals, [{ principalType: "user", principalId: "active", role: "viewer" }]).map(entry => entry.key), ["group:team"]);
@@ -30,13 +30,13 @@ test("move UI requires a fresh explicit acknowledgement only when effective acce
 });
 
 test("sharing UI distinguishes empty explicit pages from open team spaces", () => {
-  assert.match(emptyGrantMessage("page"), /except active workspace administrators/);
-  assert.match(emptyGrantMessage("space"), /workspace access, not private access/);
+  assert.match(emptyGrantMessage("page"), /only admins can open this page/);
+  assert.match(emptyGrantMessage("space"), /everyone in the workspace can open this space/);
 });
 
 test("sharing UI labels workspace admins separately from editable grant roles", () => {
-  const principals = sharingPrincipals([{ userId: "admin", name: "Admin user", email: "admin@example.test", role: "admin", status: "active" }], []);
-  assert.match(principals[0].name, /admin \(permanent edit access\)/);
+  const principals = sharingPrincipals([{ userId: "admin", name: "Admin user", email: "admin@example.test", role: "admin", status: "active", joinedAt: "2026-01-01T00:00:00Z", picture: null }], []);
+  assert.match(principals[0].note, /Admin, can always edit/);
   assert.equal(availablePrincipals(principals, [{ principalType: "user", principalId: "admin", role: "viewer" }]).length, 0);
 });
 
@@ -92,15 +92,13 @@ test("rendered permission details distinguish inheritance, overrides and private
   const html = renderToStaticMarkup(createElement(Details, { summary, kind: "page", inherits: true, label: () => "Team group" }));
   for (const kind of ["page", "space"] as const) {
     const admin = renderToStaticMarkup(createElement(Details, { summary: { ...summary, workspaceRole: "admin" }, kind, inherits: false, label: () => "Team group" }));
-    assert.match(admin, /Your effective access: <strong>admin<\/strong>/);
-    assert.match(admin, /page capability is editor/);
-    assert.match(admin, /not a removable grant/);
+    assert.match(admin, /You <strong>can edit<\/strong>, because admins can always open and edit everything/);
   }
-  assert.match(html, /aria-label="Inherited access"/); assert.match(html, /Page: Team handbook/); assert.match(html, /Team group/); assert.match(html, /commenter/);
+  assert.match(html, /aria-label="Who can open it"/); assert.match(html, /Everyone who can open “Team handbook”/); assert.match(html, /Team group/); assert.match(html, /can comment/);
   const explicit = renderToStaticMarkup(createElement(Details, { summary, kind: "page", inherits: false, label: () => "Team group" }));
-  assert.match(explicit, /overrides the inherited entries/);
+  assert.match(explicit, /Only the people and groups chosen here/); assert.doesNotMatch(explicit, /Team handbook/);
   const readOnly = renderToStaticMarkup(createElement(Details, { summary: { ...summary, canManage: false, role: "viewer" }, kind: "page", inherits: true, label: () => "Secret principal" }));
-  assert.match(readOnly, /Read-only summary/); assert.doesNotMatch(readOnly, /Secret principal/);
+  assert.match(readOnly, /Only people who can edit may change/); assert.doesNotMatch(readOnly, /Secret principal/);
   const space = renderToStaticMarkup(createElement(Details, { summary: { ...summary, workspaceAccess: true }, kind: "space", inherits: false, label: () => "Team group" }));
-  assert.match(space, /Currently uses workspace access/); assert.match(space, /explicit override can also admit people excluded/); assert.match(space, /Space names remain visible/);
+  assert.match(space, /Everyone in the workspace can open this space/); assert.match(space, /A page in it can be shared with other people on its own/); assert.match(space, /Everyone sees the name of the space/);
 });

@@ -5,19 +5,19 @@ import { json } from "./http.ts";
 import { memberNames, pageAccess, type Db, type RouteContext } from "./access.ts";
 
 // Per-page activity. Autosaves are coalesced: one person's edits to one page within 10 minutes of their last
-// edit update a single "edited" row (count and updated_at) instead of adding a row per save.
+// edit update a single "edited" row (count and updated_at) instead of adding a row per save. Titles work the same way.
 export type ActivityAction = typeof activityActions[number];
 const coalesceMs = 10 * 60 * 1000;
 
 export async function recordActivity(db: Db, companyId: string, pageId: string, actorId: string, action: ActivityAction, detail?: string) {
   const now = new Date();
-  if (action === "edited") {
+  if (action === "edited" || action === "renamed") {
     const [recent] = await db.select({ id: pageActivity.id, count: pageActivity.count }).from(pageActivity)
-      .where(and(eq(pageActivity.companyId, companyId), eq(pageActivity.pageId, pageId), eq(pageActivity.actorId, actorId), eq(pageActivity.action, "edited"),
+      .where(and(eq(pageActivity.companyId, companyId), eq(pageActivity.pageId, pageId), eq(pageActivity.actorId, actorId), eq(pageActivity.action, action),
         gt(pageActivity.updatedAt, new Date(now.getTime() - coalesceMs))))
       .orderBy(desc(pageActivity.updatedAt)).limit(1);
     if (recent) {
-      await db.update(pageActivity).set({ count: recent.count + 1, updatedAt: now }).where(and(eq(pageActivity.companyId, companyId), eq(pageActivity.id, recent.id)));
+      await db.update(pageActivity).set({ count: recent.count + 1, updatedAt: now, ...(detail === undefined ? {} : { detail: detail.slice(0, 300) }) }).where(and(eq(pageActivity.companyId, companyId), eq(pageActivity.id, recent.id)));
       return;
     }
   }

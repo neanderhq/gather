@@ -1,4 +1,4 @@
-import { and, eq, type SQL } from "drizzle-orm";
+import { and, eq, isNull, type SQL } from "drizzle-orm";
 import type { Database, Transaction } from "./database.ts";
 import { groupMembers, memberships, pageGrants, pages, spaces } from "./schema.ts";
 
@@ -103,7 +103,7 @@ export async function spaceRole(db: Db, companyId: string, userId: string, space
   const membership = await activeMember(db, companyId, userId);
   if (!membership) return null;
   if (spaceId) {
-    const [space] = await db.select({ id: spaces.id }).from(spaces).where(and(eq(spaces.companyId, companyId), eq(spaces.id, spaceId)));
+    const [space] = await db.select({ id: spaces.id }).from(spaces).where(and(eq(spaces.companyId, companyId), eq(spaces.id, spaceId), isNull(spaces.archivedAt)));
     if (!space) return null;
   }
   return membership.role === "admin" ? "editor" : capRole(await spaceRoleFor(db, companyId, userId, spaceId), membership.role);

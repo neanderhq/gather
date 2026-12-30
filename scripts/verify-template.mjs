@@ -49,18 +49,14 @@ async function verifyInvitation(browser,origin,db,invitedBy,admin,mail) {
   try {
     const newEmail=`invited-${randomUUID()}@pages.test`,newLink=await invite(newEmail),page=await phone();
     await page.goto(newLink);
-    const join=page.getByRole("button",{name:"Create account & join",exact:true});
+    const join=page.getByRole("button",{name:"Create account and join",exact:true});
     await join.waitFor();
-    assert.equal(await page.getByLabel("Work email",{exact:true}).inputValue(),newEmail);
-    await page.getByRole("button",{name:"Sign in",exact:true}).click();
-    await page.getByText("Sign in to accept your invitation.",{exact:true}).waitFor();
-    assert.equal(page.url(),newLink,"Switching to Sign in must keep the invitation");
-    assert.equal(await page.getByLabel("Work email",{exact:true}).inputValue(),newEmail);
-    await page.getByRole("button",{name:"Create an account",exact:true}).click();
-    await join.waitFor();assert.equal(page.url(),newLink);
+    // The invitation knows the address has no account, and the address cannot be changed.
+    const address=page.getByLabel("Email address",{exact:true});
+    assert.equal(await address.inputValue(),newEmail);assert.equal(await address.getAttribute("readonly"),"");
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1));
     await page.getByLabel("Your name",{exact:true}).fill("Invited test user");
-    await page.getByLabel("Password",{exact:true}).fill(password);
+    await page.getByLabel("Password (at least 12 characters)",{exact:true}).fill(password);
     await join.click();
     await assertJoined(page,1);
 
@@ -68,11 +64,10 @@ async function verifyInvitation(browser,origin,db,invitedBy,admin,mail) {
     await json(await existing.request.post(`${origin}/api/register`,{headers:{origin},data:{name:"Existing test user",companyName:"Existing test workspace",email:existingEmail,password}}));
     await existing.context().clearCookies();
     await existing.goto(await invite(existingEmail));
-    await existing.getByRole("button",{name:"Sign in",exact:true}).click();
-    await existing.getByText("Sign in to accept your invitation.",{exact:true}).waitFor();
+    const signIn=existing.getByRole("button",{name:"Sign in and join",exact:true});await signIn.waitFor();
+    assert.equal(await existing.getByLabel("Email address",{exact:true}).inputValue(),existingEmail);
     await existing.getByLabel("Password",{exact:true}).fill(password);
-    await existing.getByRole("button",{name:"Sign in",exact:true}).click();
-    await existing.getByRole("button",{name:"Accept invitation",exact:true}).click();
+    await signIn.click();
     await assertJoined(existing,2);
   } finally { for(const context of contexts)await context.close(); }
 }
@@ -222,9 +217,13 @@ async function main() {
     const context=await browser.newContext({viewport:{width:1500,height:1000},ignoreHTTPSErrors:true,storageState:await admin.storageState()});
     const page=await context.newPage();page.setDefaultTimeout(20000);
     await page.goto(origin);assert.match(await page.title(),/Team Wiki/);
-    await page.getByRole("heading",{name:demo.companyName,exact:true}).waitFor();
-    await page.waitForFunction(()=>!document.body.textContent.includes("Loading pages…"));
+    await page.getByRole("heading",{name:"Home",exact:true}).waitFor();await page.getByRole("button",{name:`Switch workspace, now ${demo.companyName}`,exact:true}).waitFor();
+    await page.waitForFunction(()=>!document.querySelector('[aria-label="Loading pages"]'));
     await page.getByRole("button",{name:"New page",exact:true}).last().waitFor();
+    await page.keyboard.press("Control+k");
+    await page.getByRole("combobox",{name:"Search pages",exact:true}).fill("handbook");
+    await page.getByRole("option",{name:/^Team handbook/}).first().waitFor();
+    await page.keyboard.press("Escape");await page.getByRole("dialog").waitFor({state:"hidden"});
     const capture=process.env.PAGES_CAPTURE_DIRECTORY;
     if(capture){await mkdir(join(capture,"screenshots"),{recursive:true});await page.screenshot({animations:"disabled",path:join(capture,"thumbnail.png")});}
     for(const [record,file] of [[welcome,"document"],[fixturePages[6],"project-tracker"]]) {
@@ -238,29 +237,31 @@ async function main() {
     await page.setViewportSize({width:390,height:844});
     await page.waitForFunction(()=>document.documentElement.scrollWidth<=window.innerWidth+1);
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1),"Built mobile app must have no page overflow");
-    await page.setViewportSize({width:1500,height:1000});await page.goto(`${origin}/settings?company=${demo.companyId}`);
+    await page.setViewportSize({width:1500,height:1000});await page.goto(`${origin}/settings/members?company=${demo.companyId}`);
     await page.getByRole("heading",{name:"Members",exact:true}).waitFor();await page.getByText("viewer@pages.test",{exact:true}).waitFor();
+    await page.waitForFunction(()=>!document.querySelector('[aria-label="Loading pages"]'));
     if(capture)await page.screenshot({animations:"disabled",path:join(capture,"screenshots","members.png")});
     await page.setViewportSize({width:375,height:812});
-    const settingsNav=page.getByRole("navigation",{name:"Workspace settings"});
-    const audit=settingsNav.getByRole("button",{name:"Audit log",exact:true});
+    const settingsNav=page.getByRole("navigation",{name:"Settings",exact:true});
+    const audit=settingsNav.getByRole("link",{name:"Audit log",exact:true});
+    await audit.scrollIntoViewIfNeeded();
     assert.ok(await audit.evaluate(button=>{
       const range=document.createRange();
       range.selectNodeContents(button);
       const bounds=range.getBoundingClientRect();
       return bounds.left>=0 && bounds.right<=window.innerWidth;
-    }),"The mobile settings labels fit at 375px.");
-    const invite=page.getByRole("button",{name:"Invite member",exact:true});
+    }),"Every mobile settings label can be brought into view at 375px.");
+    const invite=page.getByRole("button",{name:"Invite people",exact:true});
     await invite.focus();await page.keyboard.press("Enter");
-    const inviteDialog=page.getByRole("dialog",{name:"Invite a teammate"});
+    const inviteDialog=page.getByRole("dialog",{name:"Invite people"});
     await inviteDialog.getByLabel("Work email").waitFor();
     assert.ok(await inviteDialog.evaluate(element=>element.contains(document.activeElement)));
     await page.keyboard.press("Escape");
-    await page.waitForFunction(()=>document.activeElement?.textContent?.trim()==="Invite member");
+    await page.waitForFunction(()=>document.activeElement?.textContent?.trim()==="Invite people");
     const loginContext=await browser.newContext({viewport:{width:375,height:812},ignoreHTTPSErrors:true});
     const login=await loginContext.newPage();
     await login.goto(origin);
-    await login.getByLabel("Work email").fill("admin@pages.test");
+    await login.getByLabel("Email address",{exact:true}).fill("admin@pages.test");
     await login.getByLabel("Password",{exact:true}).fill("known-invalid-fixture-password");
     await login.getByRole("button",{name:"Sign in",exact:true}).click();
     await login.getByRole("alert").waitFor();

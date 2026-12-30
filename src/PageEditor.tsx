@@ -2,15 +2,16 @@ import { BlockNoteSchema, defaultBlockSpecs, type BlockNoteEditor, type PartialB
 import { CommentsExtension } from "@blocknote/core/comments";
 import { FloatingComposerController, FloatingThreadController, useCreateBlockNote } from "@blocknote/react";
 import { BlockNoteView } from "@blocknote/shadcn";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import "@blocknote/shadcn/style.css";
 import type { Block } from "./pagesApi";
 import { commentsChanged, isInsideMentionPickerOrComposer, mentionQueryAt, mentionSuggestionKeyDisposition, type CollabApi, type MentionMember } from "./collabApi";
 import { CommentAuth, commentSchema, ServerThreadStore } from "./commentStore";
 import { captureCommentSelection, documentWithAnchors, hydrateAnchors } from "./editorAnchors";
-import { Button } from "./components/ui/button";
+import { Problem } from "./controls";
 import { PageOutline } from "./PageOutline";
 import { pageHeadings } from "./pageToolsModel";
+import { EditorSideMenu } from "./EditorSideMenu";
 import { PageEditorToolbars } from "./PageEditorToolbars";
 
 // Only the block types the server keeps (server/content.ts), so nothing a person types silently disappears on save.
@@ -115,18 +116,24 @@ function pasteTableTsv(editor: PageBlockNote, clipboard: DataTransfer, hint: (me
   return true;
 }
 
-export default function PageEditor({ content, editable, label, onChange, comments, uploadFile, outline = false }: {
+const onTheme = (listener: () => void) => { const watch = new MutationObserver(listener); watch.observe(document.documentElement, { attributeFilter: ["class"] }); return () => watch.disconnect(); };
+const useDark = () => useSyncExternalStore(onTheme, () => document.documentElement.classList.contains("dark"));
+
+export default function PageEditor({ content, editable, label, onChange, comments, uploadFile, outline = false, takeEarly }: {
   content: Block[]; editable: boolean; label: string;
   onChange?: (document: Block[]) => void;
   comments?: { api: CollabApi; pageId: string; userId: string; canComment: boolean; isAdmin: boolean; prepare: () => Promise<void>; onCreated: () => void };
   uploadFile?: (file: File) => Promise<string>;
   outline?: boolean;
+  /** What was typed before the editor was there, and whether the keyboard is still in it. */
+  takeEarly?: () => { text: string; focused: boolean } | null;
 }) {
-  const current = useRef({ onChange, comments }); current.current = { onChange, comments };
+  const current = useRef({ onChange, comments, takeEarly }); current.current = { onChange, comments, takeEarly };
   const [ready, setReady] = useState(!comments), [error, setError] = useState(""), [attempt, setAttempt] = useState(0);
   const hydrating = useRef(false);
   const [headings, setHeadings] = useState(() => pageHeadings(content));
   const [pasteHint, setPasteHint] = useState("");
+  const dark = useDark();
   const pendingSelection = useRef<ReturnType<typeof captureCommentSelection> | null>(null);
   const root = useRef<HTMLDivElement>(null);
   const commentFloatingOptions = useMemo(() => ({ useDismissProps: {
@@ -173,6 +180,15 @@ export default function PageEditor({ content, editable, label, onChange, comment
     return () => { active = false; window.removeEventListener(commentsChanged, refresh); };
   }, [store, editor, attempt]);
   useEffect(() => {
+    if (!ready || !editable) return;
+    const early = current.current.takeEarly?.();
+    if (!early) return;
+    const first = editor.document[0], blank = first.type === "paragraph" && !(first.content as unknown[]).length && !first.children.length;
+    const blocks = early.text ? early.text.split("\n").map(text => ({ type: "paragraph" as const, content: text })) : [];
+    const placed = !blocks.length ? [] : blank ? editor.replaceBlocks([first], blocks).insertedBlocks : editor.insertBlocks(blocks, first, "before");
+    if (early.focused) { editor.focus(); if (placed.length) editor.setTextCursorPosition(placed.at(-1)!, "end"); else editor.setTextCursorPosition(first, "start"); }
+  }, [ready, editable, editor]);
+  useEffect(() => {
     if (!comments || !root.current) return;
     return attachInlineMentionAutocomplete(root.current, comments.api, comments.pageId);
   }, [comments?.api, comments?.pageId]);
@@ -183,11 +199,35 @@ export default function PageEditor({ content, editable, label, onChange, comment
     const labelTables = () => element.querySelectorAll<HTMLElement>(".tableWrapper:not([tabindex])").forEach(wrapper => {
       wrapper.tabIndex = 0; wrapper.setAttribute("role", "region"); wrapper.setAttribute("aria-label", "Table");
     });
-    labelTables();
-    const observer = new MutationObserver(labelTables);
+    // The buttons of a comment beside the text have only an icon.
+    const labelComments = () => element.querySelectorAll<HTMLElement>(".bn-thread-comment button:not([aria-label])").forEach(button => {
+      const name = button.innerText.trim() || (button.hasAttribute("aria-haspopup") ? "More actions" : button.closest(".bn-resolved-thread") ? "Reopen" : "Resolve");
+      button.setAttribute("aria-label", name); button.title = name;
+    });
+    const label = () => { labelTables(); labelComments(); };
+    label();
+    const observer = new MutationObserver(label);
     observer.observe(element, { childList: true, subtree: true });
     return () => observer.disconnect();
   }, []);
+  useEffect(() => {
+    // While reading, an attached file opens with a click or Enter. While writing, its own toolbar does that.
+    const element = root.current;
+    if (!element || (editable && ready)) return;
+    const files = () => element.querySelectorAll<HTMLElement>('[data-content-type="file"] .bn-file-name-with-icon');
+    const mark = () => files().forEach(file => { if (file.getAttribute("role") !== "link") { file.setAttribute("role", "link"); file.tabIndex = 0; } });
+    const open = (event: Event) => {
+      const file = (event.target as HTMLElement).closest<HTMLElement>('.bn-file-name-with-icon[role="link"]');
+      if (!file || (event instanceof KeyboardEvent && event.key !== "Enter")) return;
+      const id = file.closest<HTMLElement>("[data-id]")?.dataset.id, block = id ? editor.getBlock(id) : undefined, url = block?.type === "file" ? block.props.url : "";
+      if (url) { event.preventDefault(); window.open(url, "_blank", "noopener"); }
+    };
+    mark();
+    const observer = new MutationObserver(mark);
+    observer.observe(element, { childList: true, subtree: true });
+    element.addEventListener("click", open); element.addEventListener("keydown", open);
+    return () => { observer.disconnect(); element.removeEventListener("click", open); element.removeEventListener("keydown", open); files().forEach(file => { file.removeAttribute("role"); file.removeAttribute("tabindex"); }); };
+  }, [editor, editable, ready]);
   return <div ref={root} className="pw-editor" aria-label={label}
     onKeyDown={() => { if (pasteHint) setPasteHint(""); }}
     onBlur={event => { if (pasteHint && !event.currentTarget.contains(event.relatedTarget)) setPasteHint(""); }}>
@@ -198,9 +238,10 @@ export default function PageEditor({ content, editable, label, onChange, comment
       target.focus({ preventScroll: true });
       target.scrollIntoView({ block: "center", behavior: "smooth" });
     }}/>}
-    {error && <div className="wiki-notice" role="alert">{error}{!ready && <Button variant="outline" size="sm" onClick={() => setAttempt(value => value + 1)}>Retry comments</Button>}</div>}
-    <div role="status" className={pasteHint ? "wiki-notice wiki-notice-success pw-table-paste-hint" : undefined}>{pasteHint}</div>
-    <BlockNoteView editor={editor} editable={editable && ready} theme="light" formattingToolbar={false} linkToolbar={false} comments={false} onChange={() => { if (ready && !hydrating.current) { const document = documentWithAnchors(editor); if (outline) setHeadings(pageHeadings(document)); current.current.onChange?.(document); } }}>
+    {error && <Problem retry={ready ? undefined : () => setAttempt(value => value + 1)}>{error}</Problem>}
+    <div role="status" className={pasteHint ? "pw-table-paste-hint" : undefined}>{pasteHint}</div>
+    <BlockNoteView editor={editor} editable={editable && ready} theme={dark ? "dark" : "light"} formattingToolbar={false} linkToolbar={false} sideMenu={false} comments={false} onChange={() => { if (ready && !hydrating.current) { const document = documentWithAnchors(editor); if (outline) setHeadings(pageHeadings(document)); current.current.onChange?.(document); } }}>
+      {editable && ready && <EditorSideMenu/>}
       <PageEditorToolbars editable={editable && ready} canComment={!!comments?.canComment}/>
       {comments?.canComment && <><FloatingComposerController floatingUIOptions={commentFloatingOptions}/><FloatingThreadController floatingUIOptions={commentFloatingOptions}/></>}
     </BlockNoteView>

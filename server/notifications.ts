@@ -7,6 +7,7 @@ import { effectiveRole, visibleRoles, type PageRole } from "./permissions.ts";
 import { memberNames, notFound, uuidPattern, type Db, type RouteContext } from "./access.ts";
 import { createReviewDueNotifications, duePages } from "./review.ts";
 import { MailDeliveryError, MailUnavailableError, type MailProvider } from "./mail.ts";
+import { wantsEmail } from "./preferences.ts";
 
 // In-app notifications. A notification is only created for someone who can view the page at that moment, and the
 // list only ever shows notifications whose page the recipient can still view. Others are hidden, titles included.
@@ -76,7 +77,7 @@ export async function deliverNotificationEmail(db: Db, mail: MailProvider, origi
       )).for("update");
       if (!notice) return notFound("Notification");
       if (notice.emailStatus !== "pending" || notice.emailAttempts > 0 || !notice.pageId) return notice;
-      if (!await effectiveRole(tx, companyId, recipientId, notice.pageId)) {
+      if (!await effectiveRole(tx, companyId, recipientId, notice.pageId) || !await wantsEmail(tx, recipientId, notice.kind === "mention" ? "mention" : "review")) {
         await tx.update(notifications).set({ emailStatus: "not_applicable" }).where(eq(notifications.id, id));
         return { ...notice, emailStatus: "not_applicable" as const };
       }
@@ -104,7 +105,7 @@ export async function deliverNotificationEmail(db: Db, mail: MailProvider, origi
   if (!claimed) return db.select({ emailStatus: notifications.emailStatus, emailError: notifications.emailError }).from(notifications)
     .where(and(eq(notifications.companyId, companyId), eq(notifications.id, id), eq(notifications.recipientId, recipientId))).then(rows => rows[0] ?? notFound("Notification"));
   try {
-    if (!await effectiveRole(db, companyId, recipientId, claimed.pageId!)) {
+    if (!await effectiveRole(db, companyId, recipientId, claimed.pageId!) || !await wantsEmail(db, recipientId, claimed.kind === "mention" ? "mention" : "review")) {
       await db.update(notifications).set({ emailStatus: "not_applicable", emailError: null }).where(and(eq(notifications.companyId, companyId), eq(notifications.id, id)));
       return { emailStatus: "not_applicable" as const, emailError: null };
     }

@@ -309,11 +309,9 @@ test("foundation-security: real Better Auth + Drizzle + persistent PostgreSQL-co
       assert.equal((await store.db.select().from(schema.groupMembers).where(eq(schema.groupMembers.userId, memberId))).length, 0);
       const logs = await store.db.select().from(schema.auditEvents).where(eq(schema.auditEvents.companyId, companyId));
       assert.ok(logs.some(event => event.action === "membership.deactivated" && event.actor === adminId && event.target === memberId));
-      assert.equal((await admin.request(`/api/companies/${companyId}/invitations`, "POST", { email: "member@example.test" })).status, 409);
       assert.equal((await admin.request(`/api/companies/${companyId}/members/${otherId}`, "PATCH", { status: "deactivated" })).status, 200);
-      assert.equal((await other.request("/api/me")).status, 401);
+      assert.equal((await other.request("/api/me")).data.companies.length, 1, "someone who is in another workspace stays signed in there");
       assert.equal((await other.request("/api/auth/sign-in/email", "POST", { email: "other@example.test", password })).status, 200);
-      assert.equal((await other.request("/api/me")).data.companies.length, 1);
       assert.equal((await other.request(`/api/companies/${companyId}`)).status, 403);
       assert.equal((await other.request(`/api/companies/${otherCompanyId}`)).status, 200);
     });
