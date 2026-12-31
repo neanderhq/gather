@@ -49,7 +49,7 @@ A copied link proves only that somebody has the link. If the address has no acco
 ### Important boundaries
 
 - Admin bypass applies to all **active** pages, including explicit empty page overrides. It does not bypass workspace membership/company isolation or allow normal reads of archived pages. Demotion/deactivation removes the exception.
-- Comment messages may be edited only by their own author with comment access. An Admin can delete another person's message, not rewrite it.
+- Comment messages may be edited and deleted only by their own author with comment access. Nobody else can, not even an Admin. Whoever may comment can resolve and reopen any conversation, also one of somebody who has left.
 - Any effective viewer can read comments, revisions and page activity, download that page's private attachments and export its Markdown. Page activity is separate from the stored workspace audit log, which only workspace Admins can browse.
 - An accessible page's owner may change the review interval and mark reviewed even without effective editor, unless their workspace role is Viewer. Effective editors can also do this. Reassigning ownership requires effective editor; the new owner must be an active member able to view the page. Ownership grants no otherwise missing access.
 - Comment mention suggestions exclude the signed-in user and are restricted to active same-workspace members who can access the page; the endpoint returns at most eight matches. Mention notifications also recheck page access.

@@ -11,7 +11,7 @@ import { SlideMark } from "./motion"
 import { themeKey } from "./theme"
 
 type Icon = ComponentType<{ "aria-hidden"?: boolean | "true" }>
-export type Destination = { href: string; label: string; icon: Icon; count?: number }
+export type Destination = { href: string; label: string; icon: Icon; count?: number; /** For an entry that opens something beside the panel instead of a page: whether it is open. */ open?: boolean }
 export type ShellProps = {
   /** The product, at the foot of the panel. `mark` is its icon, or an image that already has its circle.
    *  An app without workspaces shows it at the top instead. */
@@ -23,7 +23,7 @@ export type ShellProps = {
   /** Opens the app's own search, for apps that have one over all pages. It answers to Ctrl or Command K as well. */
   search?: () => void
   groups: { caption: string; items: Destination[] }[]
-  /** Added for the wiki, the only change in this file: the pages people wrote, below the groups. `close` puts the phone menu away. */
+  /** Added for the wiki; the other changes in this file are the span around the words of a breadcrumb, so a long title ends in "…", and `open` of a destination: the pages people wrote, below the groups. `close` puts the phone menu away. */
   pages?: (close: () => void) => ReactNode
   /** Settings and other set-up pages. They stay at the bottom under "Manage". */
   manage?: Destination[]
@@ -115,9 +115,9 @@ function Sidebar({ rail = false, drawer = false, toggle, close, ...shell }: Shel
   const person = account ? personName(account) : ""
   const Link = shell.link ?? "a"
   const go: Follow = (event, href) => { close?.(); onNavigate?.(event, href) }
-  const list = (items: Destination[]) => items.map(({ href, label, icon: Glyph, count }) => (
-    <Hint key={href} show={rail} label={count === undefined ? label : `${label} · ${count}`}>
-      <Link href={href} data-ui="destination" onClick={follow(href, go)} aria-current={href === current ? "page" : undefined}
+  const list = (items: Destination[]) => items.map(({ href, label, icon: Glyph, count, open }) => (
+    <Hint key={href} show={rail && !open} label={count === undefined ? label : `${label} · ${count}`}>
+      <Link href={href} data-ui="destination" onClick={follow(href, go)} aria-current={href === current ? "page" : undefined} aria-expanded={open}
         aria-label={count === undefined ? label : `${label} ${count}`}>
         <Glyph aria-hidden="true" /><span data-nav-label="">{label}</span>{count !== undefined && <Count value={count} />}
       </Link>
@@ -234,8 +234,8 @@ export function AppShell(props: ShellProps) {
               <ol>{crumbs.map((crumb, index) => {
                 const last = index === crumbs.length - 1
                 return <li key={index}>{crumb.href && !last
-                  ? <Link href={crumb.href} onClick={follow(crumb.href, props.onNavigate)}>{crumb.icon}{crumb.label}</Link>
-                  : <span aria-current={last ? "page" : undefined}>{crumb.icon}{crumb.label}</span>}</li>
+                  ? <Link href={crumb.href} onClick={follow(crumb.href, props.onNavigate)}>{crumb.icon}<span data-crumb-words="">{crumb.label}</span></Link>
+                  : <span aria-current={last ? "page" : undefined}>{crumb.icon}<span data-crumb-words="">{crumb.label}</span></span>}</li>
               })}</ol>
             </nav>
             {headerEnd}

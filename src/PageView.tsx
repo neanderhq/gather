@@ -1,11 +1,11 @@
 import { Component, lazy, useCallback, Suspense, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { createPortal, flushSync } from "react-dom";
-import { Check, CircleCheck, CloudOff, Copy, Ellipsis, Eye, FileQuestion, Globe, LoaderCircle, RotateCcw, Smile, Star, TriangleAlert, Upload, X } from "lucide-react";
+import { Activity, Check, CircleCheck, CloudOff, Copy, Ellipsis, Eye, FileQuestion, Globe, History, LoaderCircle, MessageSquare, RotateCcw, Smile, Star, TriangleAlert, Upload, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Tabs, TabsContent } from "@/components/ui/tabs";
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { ApiError } from "./api";
 import { ConflictError, type Block, type PageDetail, type PagesApi, type PublicPage } from "./pagesApi";
 import { commentsChanged, insertMentionToken, mentionPopoverPlacement, mentionQueryAt, type ActivityRow, type CollabApi, type MentionMember, type RevisionRow, type Thread } from "./collabApi";
@@ -14,11 +14,11 @@ import { canReviewPage, type TreeAction } from "./pageActions";
 import { ConfirmDialog, MoreMenu, Problem, SearchSelect, Status } from "./controls";
 import { InitialsAvatar } from "./house/initials-avatar";
 import { PageLoader, PanelEnter } from "./house/motion";
-import { SidePanel } from "./house/side-panel";
 import { IconPicker } from "./IconPicker";
+import { makeRoom } from "./NotificationsDrawer";
 import { PageIcon } from "./page-icon";
 import { PublicPageDialog } from "./PublicPage";
-import { day, dayTime, EmptyState, LoadingRows, pageTitle, RoundMark, SegmentTabs, tapIcon } from "./shell";
+import { day, dayTime, EmptyState, LoadingRows, pageTitle, RoundMark, tapIcon } from "./shell";
 import { PageBacklinks, PageTags } from "./PageTools";
 import { printPage } from "./printPage";
 import { keepSaver, openSaver, PageSaver, waitingSaver } from "./pageSaver";
@@ -62,14 +62,18 @@ function MentionTextarea({ id, api, pageId, value, onChange, label, placeholder,
         if (!element) return;
         const visual = window.visualViewport;
         const rect = element.getBoundingClientRect();
-        setPlacement(mentionPopoverPlacement(rect, {
+        const place = mentionPopoverPlacement(rect, {
           width: visual?.width ?? window.innerWidth,
           height: visual?.height ?? window.innerHeight,
           offsetLeft: visual?.offsetLeft ?? 0,
           offsetTop: visual?.offsetTop ?? 0,
           layoutWidth: window.innerWidth,
           layoutHeight: window.innerHeight,
-        }));
+        });
+        // Inside a drawer the list is placed from the edge of the drawer, not of the window.
+        const drawer = element.closest('[role="dialog"]')?.getBoundingClientRect();
+        if (drawer) { place.left -= drawer.left; if (place.side === "below") place.top! -= drawer.top; else place.bottom! -= window.innerHeight - drawer.bottom; }
+        setPlacement(place);
       });
     };
     update();
@@ -105,7 +109,7 @@ function MentionTextarea({ id, api, pageId, value, onChange, label, placeholder,
     }} placeholder={placeholder} rows={rows}/>
     {members.length > 0 && placement && createPortal(<div className="pw-mention-options" id={optionsId} role="listbox" aria-label="Mention a workspace member" style={{ position: "fixed", zIndex: 10000, left: placement.left, width: placement.width, maxHeight: placement.maxHeight, overflowY: "auto", ...(placement.side === "below" ? { top: placement.top } : { bottom: placement.bottom }) }}>
       {members.map((member, index) => <button type="button" id={`${optionsId}-${index}`} role="option" aria-selected={index === active} key={member.userId} onMouseDown={event => event.preventDefault()} onClick={() => choose(member)}><strong>{member.name}</strong><span>{member.email}</span></button>)}
-    </div>, document.body)}
+    </div>, input.current?.closest<HTMLElement>('[role="dialog"]') ?? document.body)}
   </div>;
 }
 
@@ -149,7 +153,25 @@ function PageDocument({ api, collab, members, userId, isAdmin, guest, initialThr
   const titleInput = useRef<HTMLInputElement>(null);
   const [early, setEarly] = useState<string | null>(null), earlyField = useRef<HTMLTextAreaElement>(null), beforeEarly = useRef<Block[]>([]);
   const [publicPage, setPublicPage] = useState<PublicPage | null>(null), [publicOpen, setPublicOpen] = useState(false);
-  const [favorite, setFavorite] = useState(page.favorite), [pageError, setPageError] = useState(""), [panelOpen, setPanelOpen] = useState(!!initialThreadId);
+  const [favorite, setFavorite] = useState(page.favorite), [pageError, setPageError] = useState(""), [panel, setPanel] = useState<PanelKind | null>(initialThreadId ? "comments" : null), [openComments, setOpenComments] = useState(0);
+  // A second link to a comment on the page that is already open.
+  useEffect(() => { if (initialThreadId) setPanel("comments"); }, [initialThreadId]);
+  const fromPanel = useRef<PanelKind | null>(null), focusPanel = useRef(false);
+  const show = (kind: PanelKind) => { if (panel === kind) return closePanel(); focusPanel.current = true; setPanel(kind); };
+  function closePanel() {
+    fromPanel.current = panel; setPanel(null);
+    const address = new URL(window.location.href);
+    if (address.searchParams.has("thread")) { address.searchParams.delete("thread"); history.replaceState(history.state, "", address); }
+  }
+  const putAway = useRef(() => {}); putAway.current = () => { if (panel) { closePanel(); fromPanel.current = null; } };
+  useEffect(() => { const make = () => putAway.current(); window.addEventListener(makeRoom, make); return () => window.removeEventListener(makeRoom, make); }, []);
+  // The keyboard goes back to the button the panel came from, or to the menu it was chosen in.
+  useEffect(() => {
+    if (panel || !fromPanel.current) return;
+    const own = slot?.querySelector<HTMLElement>(`[data-panel-button="${fromPanel.current}"]`);
+    fromPanel.current = null;
+    (own?.offsetParent ? own : slot?.querySelector<HTMLElement>("[data-page-menu]"))?.focus();
+  }, [panel, slot]);
   const printRoot = useRef<HTMLDivElement>(null), printPreparation = useRef<AbortController | null>(null);
   const [printing, setPrinting] = useState(false);
   useEffect(() => () => { printPreparation.current?.abort(); }, [api]);
@@ -265,16 +287,22 @@ function PageDocument({ api, collab, members, userId, isAdmin, guest, initialThr
     : saveState === "conflict" ? <><TriangleAlert size={14} aria-hidden="true"/>Needs your choice</>
     : saveState === "pending" ? <>Not saved yet</>
     : <><LoaderCircle size={14} className="animate-spin" aria-hidden="true"/>Saving…</>;
-  const starLabel = favorite ? "Remove from favorites" : "Add to favorites", discuss = () => setPanelOpen(value => !value);
+  const starLabel = favorite ? "Remove from favorites" : "Add to favorites";
+  const panelButton = (kind: "comments" | "details", icon: ReactNode, className = "") => <Button data-panel-button={kind} variant="ghost" size="icon" className={`${tapIcon} ${className}`} aria-expanded={panel === kind} data-hint={kind === "comments" && openComments ? `Comments (${openComments})` : panelNames[kind]} aria-label={kind === "comments" && openComments ? `Comments, ${openComments} open` : panelNames[kind]} onClick={() => show(kind)}>{icon}{kind === "comments" && !!openComments && <span data-open-comments="" aria-hidden="true">{openComments > 99 ? "99+" : openComments}</span>}</Button>;
   const actions = <>
     <span className={`pw-save pw-save-${canEdit ? saveState : "view"}`} role="status" aria-live="polite">{status}</span>
     {publicPage?.published && <button type="button" data-public-sign="" className={tapIcon} title="Everyone with the link can read this page" onClick={() => void openPublic()}><Globe aria-hidden="true"/><span>Public</span></button>}
-    <Button variant="ghost" size="icon" className={`max-md:hidden ${tapIcon}`} aria-pressed={favorite} aria-label={starLabel} title={starLabel} onClick={() => void toggleFavorite()}><Star fill={favorite ? "currentColor" : "none"} aria-hidden="true"/></Button>
+    {panelButton("comments", <MessageSquare aria-hidden="true"/>)}
+    {panelButton("details", <CircleCheck aria-hidden="true"/>, "max-md:hidden")}
+    <Button variant="ghost" size="icon" className={`max-md:hidden ${tapIcon}`} aria-pressed={favorite} aria-label={starLabel} onClick={() => void toggleFavorite()}><Star fill={favorite ? "currentColor" : "none"} aria-hidden="true"/></Button>
     {!guest && <Button ref={shareButton} data-share="" variant="outline" className="max-md:hidden" disabled={!!conflict} onClick={() => void share()}>{canEdit ? "Share" : "Who can open it"}</Button>}
     <DropdownMenu modal={false}>
-      <DropdownMenuTrigger asChild><Button variant="ghost" size="icon" className={tapIcon} aria-label="Page actions"><Ellipsis aria-hidden="true"/></Button></DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-56">
-        <DropdownMenuItem aria-expanded={panelOpen} onSelect={discuss}>Discussion &amp; history</DropdownMenuItem>
+      <DropdownMenuTrigger asChild><Button variant="ghost" size="icon" data-page-menu="" className={tapIcon} data-hint="More" aria-label="Page actions"><Ellipsis aria-hidden="true"/></Button></DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-56" onCloseAutoFocus={event => { if (focusPanel.current) event.preventDefault(); }}>
+        <DropdownMenuItem className="md:hidden" onSelect={() => show("details")}><CircleCheck aria-hidden="true"/>Review</DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => show("history")}><History aria-hidden="true"/>History</DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => show("activity")}><Activity aria-hidden="true"/>Activity</DropdownMenuItem>
+        <DropdownMenuSeparator/>
         {!guest && <DropdownMenuItem className="md:hidden" disabled={!!conflict} onSelect={() => void share()}>{canEdit ? "Share" : "Who can open it"}</DropdownMenuItem>}
         {canManageSnapshot && (canEdit || publicPage?.published) && <DropdownMenuItem onSelect={() => void openPublic()}>Public page</DropdownMenuItem>}
         <DropdownMenuItem className="md:hidden" onSelect={() => void toggleFavorite()}>{starLabel}</DropdownMenuItem>
@@ -293,10 +321,10 @@ function PageDocument({ api, collab, members, userId, isAdmin, guest, initialThr
     saver.replace(result.revision, result.content);
     setEditorContent(result.content); setEditorKey(value => value + 1);
   }
-  return <>{slot && createPortal(actions, slot)}<div className={`pw-document-layout ${panelOpen ? "pw-document-panel-open" : ""}`}><div className="pw-page" ref={printRoot}>
+  return <>{slot && createPortal(actions, slot)}<div className={`pw-document-layout ${panel ? "pw-document-panel-open" : ""}`}><div className="pw-page" ref={printRoot}>
     <div className="pw-head">
     {canEdit ? <div className="pw-sign"><IconPicker icon={icon} userId={userId} onChoose={value => void changeIcon(value)}>{icon
-        ? <button type="button" data-page-sign="" aria-label="Change icon" title="Change icon"><PageIcon icon={icon}/></button>
+        ? <button type="button" data-page-sign="" data-hint="Change icon" aria-label="Change icon"><PageIcon icon={icon}/></button>
         : <button type="button" data-add-icon=""><Smile aria-hidden="true"/>Add icon</button>}</IconPicker></div>
       : icon && <div className="pw-sign"><span data-page-sign=""><PageIcon icon={icon}/></span></div>}
     {canEdit
@@ -320,23 +348,63 @@ function PageDocument({ api, collab, members, userId, isAdmin, guest, initialThr
       </div>
   </section>}
     {early !== null && <textarea ref={earlyField} className="pw-early" aria-label="Page content" value={early} onChange={event => { const text = event.target.value; setEarly(text); saver.editText([...(text ? text.split("\n").map(line => ({ type: "paragraph", content: line ? [{ type: "text", text: line, styles: {} }] : [] })) : []), ...beforeEarly.current]); }}/>}
-    <PageEditorBoundary key={editorKey} onRetry={() => setEditorKey(value => value + 1)}><Suspense fallback={<PageLoader mark={<RoundMark/>} label="Opening the page"/>}><PageEditor content={editorContent} editable={canEdit && !conflict} label="Page content" outline takeEarly={takeEarly} onChange={changed} comments={{ api: collab, pageId: page.id, userId, isAdmin, canComment: page.role !== "viewer" && !conflict, prepare: prepareComment, onCreated: () => setPanelOpen(true) }} uploadFile={uploadFile}/></Suspense></PageEditorBoundary>
+    <PageEditorBoundary key={editorKey} onRetry={() => setEditorKey(value => value + 1)}><Suspense fallback={<PageLoader mark={<RoundMark/>} label="Opening the page"/>}><PageEditor content={editorContent} editable={canEdit && !conflict} label="Page content" outline takeEarly={takeEarly} onChange={changed} comments={{ api: collab, pageId: page.id, userId, canComment: page.role !== "viewer" && !conflict, prepare: prepareComment, onCreated: () => { if (matchMedia(wideWindow).matches) setPanel("comments"); }, onOpenCount: setOpenComments }} uploadFile={uploadFile}/></Suspense></PageEditorBoundary>
     <PageBacklinks api={collab} pageId={page.id}/>
-  </div>{panelOpen && <PageCollaborationPanel api={collab} page={page} members={members} userId={userId} isAdmin={isAdmin} guest={guest} activeThreadId={initialThreadId} canRestore={canEdit && saveState === "saved" && !conflict} onClose={() => setPanelOpen(false)} onRestored={restoreRevision}/>}</div>
+  </div><PageCollaborationPanel kind={panel} takeFocus={focusPanel} api={collab} page={page} members={members} userId={userId} guest={guest} activeThreadId={initialThreadId} canRestore={canEdit && saveState === "saved" && !conflict} onClose={closePanel} onRestored={restoreRevision}/></div>
     {publicOpen && <PublicPageDialog api={api} pageId={page.id} title={savedTitle || "Untitled"} state={publicPage} canUpdate={canEdit} prepare={async () => { await saver.save(); return !canEdit || !saver.unsaved; }} changed={loadPublic} close={() => setPublicOpen(false)}/>}</>;
 }
 
 type ReviewInfo = NonNullable<PageDetail["review"]>;
 const doneWords: Record<string, string> = { icon_changed: "Changed the icon", created: "Created the page", edited: "Edited the text", moved: "Moved the page", archived: "Archived the page", restored: "Restored the page", commented: "Commented", resolved: "Resolved a comment", reopened: "Reopened a comment", access_changed: "Changed who can open it", reviewed: "Marked the page as reviewed", verified: "Marked the page as reviewed" };
 const activityWords = (row: ActivityRow) => row.action === "renamed" ? `Changed the title to “${pageTitle(row.detail ?? "")}”` : doneWords[row.action] ?? row.detail ?? row.action;
-const panelTabs = ["comments", "history", "activity", "details"] as const;
-function PageCollaborationPanel({ api, page, members, userId, isAdmin, guest, activeThreadId, canRestore, onClose, onRestored }: { api: CollabApi; page: PageDetail; members: Member[]; userId: string; isAdmin: boolean; guest: boolean; activeThreadId: string | null; canRestore: boolean; onClose: () => void; onRestored: (result: { revision: number; content: Block[] }) => void }) {
-  const [tab, setTab] = useState<(typeof panelTabs)[number]>("comments"), [loaded, setLoaded] = useState(false);
+const panelNames = { comments: "Comments", details: "Review", history: "History", activity: "Activity" } as const;
+type PanelKind = keyof typeof panelNames;
+const wideWindow = "(min-width: 1024px)";
+const onWide = (listener: () => void) => { const query = matchMedia(wideWindow); query.addEventListener("change", listener); return () => query.removeEventListener("change", listener); };
+// Words not sent yet stay until they are sent or cancelled, also when the panel closes or another page opens.
+const unsent = new Map<string, unknown>();
+function useUnsent<T>(key: string, empty: T) {
+  const [value, setValue] = useState<T>(() => (unsent.get(key) as T | undefined) ?? empty);
+  useEffect(() => { if (value) unsent.set(key, value); else unsent.delete(key); }, [key, value]);
+  return [value, setValue] as const;
+}
+/** What belongs to a page beside its text: one thing at a time, always as tall as the window. Where there is no room beside the text it is the drawer of the notifications. */
+function PagePanel({ kind, fixed, takeFocus, onClose, body, children }: { kind: PanelKind; fixed?: ReactNode; takeFocus: { current: boolean }; onClose: () => void; body: { current: HTMLDivElement | null }; children: ReactNode }) {
+  const wide = useSyncExternalStore(onWide, () => matchMedia(wideWindow).matches), title = panelNames[kind], frame = useRef<HTMLElement>(null);
+  useEffect(() => { if (takeFocus.current) { takeFocus.current = false; frame.current?.focus({ preventScroll: true }); } body.current?.scrollTo(0, 0); }, [kind]);
+  useEffect(() => {
+    if (!wide) return;
+    const close = (event: KeyboardEvent) => {
+      // An open menu, list or window takes Escape first, and in the text it belongs to the text.
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
+      if (event.target instanceof Element && event.target.closest(".pw-page")) return;
+      if ([...document.querySelectorAll('[role="menu"], [role="listbox"], [role="dialog"], [role="alertdialog"]')].some(item => !item.closest('[data-state="closed"]'))) return;
+      onClose();
+    };
+    window.addEventListener("keydown", close);
+    return () => window.removeEventListener("keydown", close);
+  });
+  const inside = <><div className="pw-side-fixed" hidden={!fixed}>{fixed}</div><div ref={body} className="pw-side-body" data-kind={kind} role="group" aria-label={title} tabIndex={0}><PanelEnter order={Object.keys(panelNames).indexOf(kind)}><div className="pw-panel-content">{children}</div></PanelEnter></div></>;
+  if (!wide) return <Dialog open onOpenChange={next => { if (!next) onClose(); }}>
+    <DialogContent data-drawer="form" data-motion="drawer" className="pw-side-drawer" aria-describedby={undefined}
+      onOpenAutoFocus={event => { event.preventDefault(); (event.currentTarget as HTMLElement).focus(); }} onCloseAutoFocus={event => event.preventDefault()}
+      onEscapeKeyDown={event => { if (document.querySelector(".pw-mention-options")) event.preventDefault(); }}>
+      <div data-drawer-head=""><DialogTitle>{title}</DialogTitle></div>{inside}
+    </DialogContent>
+  </Dialog>;
+  return <div className="pw-page-panel"><section ref={frame} tabIndex={-1} className="pw-side" data-panel="" aria-label={title}>
+    <div data-panel-head=""><h2 data-panel-title="">{title}</h2><Button variant="ghost" size="icon-sm" className={tapIcon} data-hint="Close" aria-label="Close panel" onClick={onClose}><X aria-hidden="true"/></Button></div>{inside}
+  </section></div>;
+}
+function PageCollaborationPanel({ kind: tab, takeFocus, api, page, members, userId, guest, activeThreadId, canRestore, onClose, onRestored }: { kind: PanelKind | null; takeFocus: { current: boolean }; api: CollabApi; page: PageDetail; members: Member[]; userId: string; guest: boolean; activeThreadId: string | null; canRestore: boolean; onClose: () => void; onRestored: (result: { revision: number; content: Block[] }) => void }) {
+  const [loaded, setLoaded] = useState(false);
   const [threads, setThreads] = useState<Thread[]>([]), [revisions, setRevisions] = useState<RevisionRow[]>([]), [activity, setActivity] = useState<ActivityRow[]>([]);
   const [review, setReview] = useState<ReviewInfo | null>(page.review ?? null), [preview, setPreview] = useState<{ revision: number; content: Block[] } | null>(null);
-  const [draft, setDraft] = useState(""), [replyId, setReplyId] = useState(""), [replyDraft, setReplyDraft] = useState(""), [error, setError] = useState(""), [busy, setBusy] = useState(false);
-  const [editing, setEditing] = useState<{ id: string; text: string } | null>(null), [removing, setRemoving] = useState<{ thread: string; id: string } | null>(null), [showResolved, setShowResolved] = useState(false);
-  const root = useRef<HTMLDivElement>(null);
+  const mine = `${userId}:${page.id}`;
+  const [draft, setDraft] = useUnsent(`${mine}:comment`, ""), [replyId, setReplyId] = useUnsent(`${mine}:thread`, ""), [replyDraft, setReplyDraft] = useUnsent(`${mine}:reply`, "");
+  const [error, setError] = useState(""), [busy, setBusy] = useState(false);
+  const [editing, setEditing] = useUnsent<{ id: string; text: string } | null>(`${mine}:edit`, null), [removing, setRemoving] = useState<{ thread: string; id: string } | null>(null), [showResolved, setShowResolved] = useState(false);
+  const root = useRef<HTMLDivElement>(null), open = !!tab;
   const canEdit = page.role === "editor", canComment = page.role !== "viewer";
   const canReview = canReviewPage(page.role, members.find(member => member.userId === userId)?.role, (review?.ownerId ?? page.ownerId) === userId);
   async function refresh() {
@@ -344,18 +412,17 @@ function PageCollaborationPanel({ api, page, members, userId, isAdmin, guest, ac
     setThreads(commentData.threads); setRevisions(revisionData.revisions); setActivity(activityData.activity); setReview(reviewData.review); setLoaded(true); setError("");
   }
   useEffect(() => {
+    if (!open) return;
     const load = () => { void refresh().catch(failure => setError(message(failure))); };
     load();
     window.addEventListener(commentsChanged, load);
     return () => window.removeEventListener(commentsChanged, load);
-  }, [api, page.id]);
-  // On a phone the panel stands below the text, so opening it brings it into view.
-  useEffect(() => { if (!matchMedia("(min-width: 1024px)").matches) root.current?.scrollIntoView({ block: "start", behavior: "smooth" }); }, [loaded]);
+  }, [api, page.id, open]);
   useEffect(() => {
-    if (!activeThreadId || !loaded) return;
+    if (!activeThreadId || !loaded || tab !== "comments") return;
     if (threads.find(thread => thread.id === activeThreadId)?.resolved) setShowResolved(true);
     requestAnimationFrame(() => Array.from(root.current?.querySelectorAll<HTMLElement>("[data-thread-id]") ?? []).find(element => element.dataset.threadId === activeThreadId)?.scrollIntoView({ block: "nearest" }));
-  }, [activeThreadId, loaded]);
+  }, [activeThreadId, loaded, tab]);
   async function act(action: () => Promise<unknown>, success?: () => void) {
     setBusy(true); setError("");
     try { await action(); success?.(); await refresh(); window.dispatchEvent(new Event(commentsChanged)); }
@@ -368,7 +435,7 @@ function PageCollaborationPanel({ api, page, members, userId, isAdmin, guest, ac
   }
   async function selectRevision(number: number) {
     setError(""); setPreview(null);
-    try { const value = await api.revision(page.id, number); setPreview({ revision: value.revision.revision, content: value.revision.content }); root.current?.scrollIntoView({ block: "nearest" }); }
+    try { const value = await api.revision(page.id, number); setPreview({ revision: value.revision.revision, content: value.revision.content }); root.current?.scrollTo(0, 0); }
     catch (failure) { setError(message(failure)); }
   }
   async function restoreSelected() {
@@ -382,27 +449,25 @@ function PageCollaborationPanel({ api, page, members, userId, isAdmin, guest, ac
     finally { setBusy(false); }
   }
   const openThreads = threads.filter(thread => !thread.resolved), resolved = threads.length - openThreads.length, shown = showResolved ? threads : openThreads;
-  return <div ref={root} className="pw-page-panel"><SidePanel title="Page details" action={<Button variant="ghost" size="icon-sm" className={tapIcon} aria-label="Close panel" onClick={onClose}><X aria-hidden="true"/></Button>}>
-    <Tabs value={tab} onValueChange={value => setTab(value as typeof tab)} className="min-w-0 gap-4">
-      <div className="-mx-1 overflow-x-auto px-1 py-1"><SegmentTabs label="Page details" items={[["comments", "Comments"], ["history", "History"], ["activity", "Activity"], ["details", "Review"]]}/></div>
-      <TabsContent value={tab}><PanelEnter order={panelTabs.indexOf(tab)}><div className="pw-panel-content">
+  if (!tab) return null;
+  const compose = tab === "comments" && canComment && <form className="pw-panel-form" onSubmit={event => void submitComment(event)}><Label htmlFor="pw-comment">Add a comment</Label><MentionTextarea id="pw-comment" api={api} pageId={page.id} value={draft} onChange={setDraft} label="Add a comment" placeholder={guest ? "" : "Write @ to mention a colleague"} rows={3}/><Button size="sm" data-send="" aria-busy={busy} disabled={busy || !draft.trim()}>Comment</Button></form>;
+  return <><PagePanel kind={tab} fixed={compose} takeFocus={takeFocus} onClose={onClose} body={root}>
       {error && <Problem retry={loaded ? undefined : () => void refresh().catch(failure => setError(message(failure)))}>{error}</Problem>}
       {!loaded && !error && <LoadingRows rows={3} label="Loading page details"/>}
       {tab === "comments" && loaded && <>
-        {canComment && <form className="pw-panel-form" onSubmit={event => void submitComment(event)}><Label htmlFor="pw-comment">Add a comment</Label><MentionTextarea id="pw-comment" api={api} pageId={page.id} value={draft} onChange={setDraft} label="Add a comment" placeholder={guest ? "" : "Write @ to mention a colleague"} rows={3}/><Button size="sm" disabled={busy || !draft.trim()}>Comment</Button></form>}
         {!threads.length && <p className="pw-panel-empty">No comments yet.</p>}
         {!!threads.length && !shown.length && <p className="pw-panel-empty">No open comments.</p>}
         {shown.map(thread => <article className="pw-thread" data-thread-id={thread.id} key={thread.id}>
           {thread.kind === "inline" && <div className={`pw-anchor-status ${thread.anchorStatus === "detached" ? "pw-anchor-detached" : ""}`}>{thread.anchorStatus === "detached" ? "Detached — text no longer appears on this page" : <>“{thread.anchor?.quote ?? ""}”</>}</div>}
           {thread.messages.map(item => <div className="pw-comment-message" key={item.id}>
             <div className="pw-thread-heading"><InitialsAvatar id={item.authorId} name={item.authorName} size="small"/><strong>{item.authorName}</strong><time dateTime={item.createdAt}>{dayTime(item.createdAt)}{item.editedAt && !item.deleted ? " · edited" : ""}</time>
-              {canComment && !item.deleted && editing?.id !== item.id && <MoreMenu name={`the comment by ${item.authorName}`} items={[item.authorId === userId && { label: "Edit", run: () => setEditing({ id: item.id, text: item.body }) }, (item.authorId === userId || isAdmin) && { label: "Delete", destructive: true, run: () => setRemoving({ thread: thread.id, id: item.id }) }]}/>}</div>
-            {editing?.id === item.id ? <form className="pw-panel-form" onSubmit={event => { event.preventDefault(); if (editing.text.trim()) void act(() => api.editMessage(page.id, thread.id, item.id, editing.text.trim()), () => setEditing(null)); }}><MentionTextarea api={api} pageId={page.id} value={editing.text} onChange={text => setEditing({ ...editing, text })} label="Edit comment" placeholder="" rows={3} autoFocus/><div className="flex gap-2"><Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => setEditing(null)}>Cancel</Button><Button size="sm" disabled={busy || !editing.text.trim()}>Save</Button></div></form>
+              {canComment && !item.deleted && item.authorId === userId && editing?.id !== item.id && <MoreMenu name={`the comment by ${item.authorName}`} items={[{ label: "Edit", run: () => setEditing({ id: item.id, text: item.body }) }, { label: "Delete", destructive: true, run: () => setRemoving({ thread: thread.id, id: item.id }) }]}/>}</div>
+            {editing?.id === item.id ? <form className="pw-panel-form" onSubmit={event => { event.preventDefault(); if (editing.text.trim()) void act(() => api.editMessage(page.id, thread.id, item.id, editing.text.trim()), () => setEditing(null)); }}><MentionTextarea api={api} pageId={page.id} value={editing.text} onChange={text => setEditing({ ...editing, text })} label="Edit comment" placeholder="" rows={3} autoFocus/><div className="flex gap-2"><Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => setEditing(null)}>Cancel</Button><Button size="sm" data-send="" aria-busy={busy} disabled={busy || !editing.text.trim()}>Save</Button></div></form>
               : <p className={item.deleted ? "text-muted-foreground" : undefined}>{item.deleted ? "Comment deleted" : item.body}</p>}
           </div>)}
           {canComment && <div className="pw-thread-actions"><Button type="button" variant="ghost" size="sm" onClick={() => { setReplyId(replyId === thread.id ? "" : thread.id); setReplyDraft(""); }}>Reply</Button><Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => void act(() => api.resolve(page.id, thread.id, !thread.resolved))}>{thread.resolved ? "Reopen" : "Resolve"}</Button></div>}
           {thread.resolved && <Status tone="success">Resolved</Status>}
-          {replyId === thread.id && <form className="pw-panel-form pw-reply-form" onSubmit={event => void submitComment(event, thread.id)}><MentionTextarea api={api} pageId={page.id} value={replyDraft} onChange={setReplyDraft} label="Reply" placeholder={guest ? "" : "Write @ to mention a colleague"} rows={2} autoFocus/><Button size="sm" disabled={busy || !replyDraft.trim()}>Reply</Button></form>}
+          {replyId === thread.id && <form className="pw-panel-form pw-reply-form" onSubmit={event => void submitComment(event, thread.id)}><MentionTextarea api={api} pageId={page.id} value={replyDraft} onChange={setReplyDraft} label="Reply" placeholder={guest ? "" : "Write @ to mention a colleague"} rows={2} autoFocus/><Button size="sm" data-send="" aria-busy={busy} disabled={busy || !replyDraft.trim()}>Reply</Button></form>}
         </article>)}
         {resolved > 0 && <Button type="button" variant="ghost" size="sm" className="self-start" aria-expanded={showResolved} onClick={() => setShowResolved(value => !value)}>{showResolved ? "Hide resolved comments" : `Show ${resolved} resolved`}</Button>}
       </>}
@@ -420,9 +485,7 @@ function PageCollaborationPanel({ api, page, members, userId, isAdmin, guest, ac
           <Button variant="outline" className="justify-self-start" disabled={busy} onClick={() => void act(async () => { const value = await api.markReviewed(page.id); setReview(value.review); toast("The page is marked as reviewed."); })}><CircleCheck aria-hidden="true"/>Mark as reviewed</Button></>}
         <PageTags api={api} pageId={page.id} editable={canEdit}/>
       </section>}
-      </div></PanelEnter></TabsContent>
-    </Tabs>
-  </SidePanel>
+  </PagePanel>
     {removing && <ConfirmDialog destructive title="Delete this comment?" action="Delete" close={() => setRemoving(null)} run={async () => { await api.deleteMessage(page.id, removing.thread, removing.id); await refresh(); window.dispatchEvent(new Event(commentsChanged)); }}>Its text is gone for everyone. The answers to it stay.</ConfirmDialog>}
-  </div>;
+  </>;
 }

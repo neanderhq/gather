@@ -9,7 +9,7 @@ import { notify } from "./notifications.ts";
 import { inWorkspace, visibleRoles } from "./permissions.ts";
 
 // Page and inline comments under pages/:id/comments. Viewers read; commenters and editors write, reply, resolve and reopen.
-// People edit and delete only their own messages; administrators may delete any message. Deleting keeps the thread.
+// People edit and delete only their own messages, administrators too. Deleting keeps the thread.
 const maxBody = 5_000;
 
 function anchorOf(value: unknown): CommentAnchor {
@@ -114,7 +114,7 @@ async function withoutAddresses(db: Db, companyId: string, threads: Awaited<Retu
 
 // GET/POST pages/:id/comments, POST pages/:id/comments/:threadId/(replies|resolve|reopen),
 // PATCH/DELETE pages/:id/comments/:threadId/messages/:messageId
-export async function commentRoute({ db, request, method, companyId, userId, admin, guest, parts }: RouteContext, pageId: string) {
+export async function commentRoute({ db, request, method, companyId, userId, guest, parts }: RouteContext, pageId: string) {
   const [, , , threadId, action, messageId] = parts;
   if (parts.length === 4 && threadId === "mentions" && method === "GET") {
     await pageAccess(db, companyId, userId, pageId, "viewer");
@@ -195,7 +195,7 @@ export async function commentRoute({ db, request, method, companyId, userId, adm
       if (!message || message.deletedAt) return notFound("Comment");
       const where = and(eq(commentMessages.companyId, companyId), eq(commentMessages.id, message.id));
       if (method === "DELETE") {
-        if (message.authorId !== userId && !admin) fail(403, "You can only delete your own comments.");
+        if (message.authorId !== userId) fail(403, "You can only delete your own comments.");
         await tx.update(commentMessages).set({ body: "", mentions: [], deletedAt: new Date() }).where(where);
         return;
       }

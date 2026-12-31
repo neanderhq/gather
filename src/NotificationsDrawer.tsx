@@ -17,26 +17,45 @@ const said: Record<Notification["kind"], (page: ReactNode) => ReactNode> = {
   access: page => <>changed who can open {page}</>, review_due: page => <>{page} is due for review</>,
 };
 const STEP = 40;
+// From here up it stands beside the side panel and the page stays usable. Below it fills the screen.
+const besideWindow = "(min-width: 901px)";
+const onBeside = (listener: () => void) => { const query = matchMedia(besideWindow); query.addEventListener("change", listener); return () => query.removeEventListener("change", listener); };
+/** Asks the open page to put its own panel away, when both have no room. */
+export const makeRoom = "pw:make-room";
 
 /** What happened lately, over the page the person is on. The page behind keeps its place and its text.
  *  `leave` closes it; with an address the app goes there, in the same step of the browser's history. */
-export function NotificationsDrawer({ api, feed, open, leave }: { api: CollabApi; feed: NotificationFeed; open: boolean; leave: (path?: string) => void }) {
+export function NotificationsDrawer({ api, feed, open, leave }: { api: CollabApi; feed: NotificationFeed; open: boolean; leave: (path?: string, elsewhere?: boolean) => void }) {
   const nav = useNav(), { notifications, unread, busy, error } = useSyncExternalStore(feed.subscribe, feed.getSnapshot);
-  const [show, setShow] = useState("all"), [shown, setShown] = useState(STEP), going = useRef(false), body = useRef<HTMLDivElement>(null);
-  useEffect(() => { if (open) { going.current = false; setShow("all"); setShown(STEP); void feed.refresh(); } }, [open, feed]);
+  const [show, setShow] = useState("all"), [shown, setShown] = useState(STEP), going = useRef(false), elsewhere = useRef(false), body = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (open) { going.current = false; elsewhere.current = false; setShow("all"); setShown(STEP); void feed.refresh(); } }, [open, feed]);
+  const beside = useSyncExternalStore(onBeside, () => matchMedia(besideWindow).matches), frame = useRef<HTMLDivElement>(null);
+  const covers = (panel: Element | null) => !!panel && !!frame.current && panel.getBoundingClientRect().left < frame.current.offsetLeft + frame.current.offsetWidth;
+  const entry = `a[href="${CSS.escape(nav.href("/inbox"))}"]`;
   const rows = (notifications ?? []).filter(item => show === "all" || !item.readAt);
   const target = (item: Notification) => `${pagePath(item.pageId!)}${item.threadId ? `?thread=${encodeURIComponent(item.threadId)}` : ""}`;
   const read = (item: Notification) => { if (!item.readAt) void feed.mutate(() => api.markNotificationRead(item.id)); };
   const again = (item: Notification) => void feed.mutate(async () => { const result = await api.retryNotificationEmail(item.id); toast(result.ok ? "Email sent." : result.emailError ?? "The email could not be sent.", { problem: !result.ok }); });
   const follow = (path: string) => { going.current = true; leave(path); };
-  return <Dialog open={open} onOpenChange={next => { if (!next) leave(); }}>
-    <DialogContent data-drawer="form" data-news-drawer="" data-motion="drawer" aria-describedby={undefined}
-      onOpenAutoFocus={event => { event.preventDefault(); body.current?.focus(); }}
+  return <Dialog modal={!beside} open={open} onOpenChange={next => { if (!next) leave(undefined, elsewhere.current); }}>
+    <DialogContent ref={frame} data-beside={beside ? "" : undefined} data-drawer="form" data-news-drawer="" data-motion="drawer" aria-describedby={undefined}
+      onPointerDownOutside={event => {
+        if (!beside) return;
+        // This runs after the click has done its own work. The entry closes it by itself, folding the side panel only moves it, and messages lie above everything.
+        if ((event.target as Element).closest(`${entry}, [data-ui="rail-toggle"], [data-ui="toasts"]`)) event.preventDefault();
+        else { going.current = true; elsewhere.current = !!(event.target as Element).closest('a, button, input, select, textarea, label, summary, [role="button"], [role="option"]'); }
+      }}
+      onFocusOutside={event => {
+        if (!beside) return;
+        const panel = (event.target as Element).closest(".pw-side, .pw-side-drawer");
+        if (panel && (panel.matches(".pw-side-drawer") || covers(panel))) going.current = true; else event.preventDefault();
+      }}
+      onOpenAutoFocus={event => { event.preventDefault(); if (beside && covers(document.querySelector(".pw-side"))) window.dispatchEvent(new Event(makeRoom)); body.current?.focus(); }}
       onCloseAutoFocus={event => {
         // A press with the mouse does not give a link the focus in every browser, and on a phone the side panel is closed by now.
         event.preventDefault();
         if (going.current) return;
-        const from = [...document.querySelectorAll<HTMLElement>(`a[href="${CSS.escape(nav.href("/inbox"))}"], [data-ui="menu-button"]`)].find(item => item.offsetParent);
+        const from = [...document.querySelectorAll<HTMLElement>(`${entry}, [data-ui="menu-button"]`)].find(item => item.offsetParent);
         from?.focus();
       }}>
       <div data-drawer-head=""><DialogTitle>Notifications</DialogTitle>{!!unread && <Button variant="ghost" size="sm" className="ml-auto" disabled={busy} onClick={() => void feed.mutate(() => api.markAllNotificationsRead())}>Mark all as read</Button>}</div>
@@ -57,7 +76,7 @@ export function NotificationsDrawer({ api, feed, open, leave }: { api: CollabApi
               }}>{words}</Link> : <div data-news="">{words}</div>}
               {["failed", "unavailable", "rejected", "expired"].includes(item.emailStatus) && <p data-news-mail="">The email about this was not sent.{(item.emailStatus === "failed" || item.emailStatus === "unavailable") && <> <button type="button" disabled={busy} onClick={() => again(item)}>Send again</button></>}</p>}
             </div>
-            {!item.readAt && <button type="button" data-news-dot="" title="Mark as read" aria-label="Unread. Mark as read" disabled={busy} onClick={() => read(item)}><span data-unread-dot=""/></button>}
+            {!item.readAt && <button type="button" data-news-dot="" data-hint="Mark as read" aria-label="Unread. Mark as read" disabled={busy} onClick={() => read(item)}><span data-unread-dot=""/></button>}
           </li>;
         })}</ul>}
       </div>

@@ -49,7 +49,7 @@ export function PageTags({ api, pageId, editable }: { api: CollabApi; pageId: st
   return <section className="grid gap-2" aria-label="Page tags"><Label htmlFor={editable ? "pw-tag-input" : undefined}>Tags</Label>
     {error && <Problem retry={tags ? undefined : () => setAttempt(value => value + 1)}>{error}</Problem>}
     {tags && <>
-      {tags.length > 0 ? <ul className="pw-tag-list">{tags.map(tag => <li key={tag}><span>{tag}</span>{editable && <button type="button" aria-label={`Remove tag ${tag}`} disabled={busy} onClick={() => void save(tags.filter(value => value !== tag))}><X aria-hidden="true"/></button>}</li>)}</ul> : !editable && <p className="text-sm text-muted-foreground">No tags</p>}
+      {tags.length > 0 ? <ul className="pw-tag-list">{tags.map(tag => <li key={tag}><span>{tag}</span>{editable && <button type="button" data-hint="Remove tag" aria-label={`Remove tag ${tag}`} disabled={busy} onClick={() => void save(tags.filter(value => value !== tag))}><X aria-hidden="true"/></button>}</li>)}</ul> : !editable && <p className="text-sm text-muted-foreground">No tags</p>}
       {editable && tags.length < 20 && <form className="flex gap-2" onSubmit={add}><Input id="pw-tag-input" value={draft} maxLength={40} autoComplete="off" placeholder="Add a tag" onChange={event => { setDraft(event.target.value); setError(""); }}/><Button type="submit" variant="outline" disabled={busy || !draft.trim()}>Add</Button></form>}
     </>}
   </section>;

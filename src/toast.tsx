@@ -26,7 +26,7 @@ export function Toaster() {
       {item.kind === "problem" ? <TriangleAlert size={16} aria-hidden="true"/> : <Check size={16} aria-hidden="true"/>}
       <span>{item.text}</span>
       {item.action && <button type="button" data-toast-action="" onClick={() => { item.action!.run(); dismiss(item.id); }}>{item.action.label}</button>}
-      <button type="button" data-toast-close="" aria-label="Dismiss message" onClick={() => dismiss(item.id)}><X size={14} aria-hidden="true"/></button>
+      <button type="button" data-toast-close="" data-hint="Dismiss" aria-label="Dismiss message" onClick={() => dismiss(item.id)}><X size={14} aria-hidden="true"/></button>
     </div>)}
   </div>, document.body);
 }

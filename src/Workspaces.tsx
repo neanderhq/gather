@@ -14,7 +14,6 @@ type Go = (path: string, options?: { replace?: boolean }) => void;
 const askedIn = (address: string) => new URLSearchParams(address.split("?")[1] ?? "").get("company");
 const homeOf = (companyId: string) => `/?company=${encodeURIComponent(companyId)}`;
 const pageIn = (address: string) => decodePageReference(address.match(/^\/p\/([^/?#]+)/)?.[1] ?? "");
-const draft = () => [...document.querySelectorAll<HTMLTextAreaElement>(".pw-panel-form textarea")].some(field => field.value.trim());
 
 /** Decides which workspace this tab shows. The address says it; every step in the browser's history remembers its own.
  *  The part below is made anew for each workspace, so nothing of the one before can stay on the screen. */
@@ -59,8 +58,8 @@ export function Workspaces({ identity, address, navigate, refresh, check, logout
     leaving.current = true;
     const saved = await Promise.race([saveAllPages(), new Promise<boolean>(done => window.setTimeout(() => done(!hasUnsavedPages()), 5000))]);
     leaving.current = false;
-    if (saved && !draft()) go();
-    else setAsking({ go, words: saved ? "You started a comment and have not sent it. It is lost when you switch." : `The last words you typed are not saved yet. This window keeps them and saves them as soon as it can, so leave it open.${draft() ? " A comment you have not sent is lost." : ""}` });
+    if (saved) go();
+    else setAsking({ go, words: "The last words you typed are not saved yet. This window keeps them and saves them as soon as it can, so leave it open." });
   }
   const open = (id: string, welcome?: string) => void leave(() => { clearToasts(); navigate(homeOf(id)); if (welcome) toast(`“${welcome}” is ready.`); });
 

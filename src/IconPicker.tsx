@@ -39,7 +39,7 @@ function remember(userId: string): Memory {
 type Choice = { value: string; label: string };
 type Group = { key: string; label: string; sign: LucideIcon; items: Choice[] };
 const Cell = memo(({ id, item, chosen, pick }: { id: string; item: Choice; chosen: boolean; pick: (value: string) => void }) =>
-  <button type="button" role="option" tabIndex={-1} id={id} data-icon-choice={item.value} title={item.label} aria-label={item.label} aria-selected={chosen} onClick={() => pick(item.value)}><PageIcon icon={item.value}/></button>);
+  <button type="button" role="option" tabIndex={-1} id={id} data-icon-choice={item.value} data-hint={item.label} aria-label={item.label} aria-selected={chosen} onClick={() => pick(item.value)}><PageIcon icon={item.value}/></button>);
 
 function Choices({ icon, userId, onChoose }: { icon: string | null; userId: string; onChoose: (icon: string | null) => void }) {
   const own = readIcon(icon), id = useId();
@@ -94,17 +94,17 @@ function Choices({ icon, userId, onChoose }: { icon: string | null; userId: stri
     <div data-icon-head=""><Tabs value={tab} onValueChange={value => { setTab(value); setQuery(""); field.current?.focus(); }}><SegmentTabs label="Kind of icon" items={[["emoji", "Emoji"], ["icons", "Icons"]]}/></Tabs>
       {icon && <Button type="button" variant="ghost" size="sm" onClick={() => onChoose(null)}>Remove</Button>}</div>
     <div data-icon-tools=""><Input ref={field} type="search" role="combobox" aria-expanded="true" aria-controls={id} aria-activedescendant={active ?? undefined} aria-label={tab === "icons" ? "Search icons" : "Search emojis"} placeholder={tab === "icons" ? "Search icons" : "Search emojis"} autoFocus autoComplete="off" value={query} onChange={event => setQuery(event.target.value)}/>
-      {tab === "emoji" && <DropdownMenu modal={false}><DropdownMenuTrigger asChild><Button type="button" variant="ghost" size="icon" className={tapIcon} aria-label="Skin tone" title="Skin tone"><span aria-hidden="true">{hand(memory.tone)}</span></Button></DropdownMenuTrigger>
+      {tab === "emoji" && <DropdownMenu modal={false}><DropdownMenuTrigger asChild><Button type="button" variant="ghost" size="icon" className={tapIcon} aria-label="Skin tone"><span aria-hidden="true">{hand(memory.tone)}</span></Button></DropdownMenuTrigger>
         <DropdownMenuContent align="end"><DropdownMenuRadioGroup value={memory.tone} onValueChange={tone => keep({ ...memory, tone: tone as Tone })}>{tones.map(([tone, label]) => <DropdownMenuRadioItem key={tone} value={tone}><span aria-hidden="true">{hand(tone)}</span>{label}</DropdownMenuRadioItem>)}</DropdownMenuRadioGroup></DropdownMenuContent></DropdownMenu>}
-      <Button type="button" variant="ghost" size="icon" className={tapIcon} aria-label="Random" title="Random" onClick={random}><Shuffle aria-hidden="true"/></Button></div>
-    {tab === "icons" && <div data-icon-colors="" role="radiogroup" aria-label="Color">{iconColors.map(name => <button key={name} type="button" role="radio" aria-checked={name === color} aria-label={name} title={name} data-icon-color={name} onClick={() => setColor(name)}/>)}</div>}
+      <Button type="button" variant="ghost" size="icon" className={tapIcon} aria-label="Random" onClick={random}><Shuffle aria-hidden="true"/></Button></div>
+    {tab === "icons" && <div data-icon-colors="" role="radiogroup" aria-label="Color">{iconColors.map(name => <button key={name} type="button" role="radio" aria-checked={name === color} aria-label={name} data-icon-color={name} onClick={() => setColor(name)}/>)}</div>}
     <div ref={list} data-icon-list="" id={id} role="listbox" aria-label={tab === "icons" ? "Icons" : "Emojis"} tabIndex={-1}>
       {groups.map(group => <div key={group.key} role="group" aria-label={group.label} data-icon-group={group.key}><p aria-hidden="true">{group.label}</p><div data-icon-grid="">
         {group.items.map((item, index) => <Cell key={item.value} id={`${id}-${group.key}-${index}`} item={item} chosen={item.value === icon} pick={pick}/>)}</div></div>)}
       {tab === "emoji" && !data && (failed ? <Problem retry={() => { setFailed(0); setAttempt(value => value + 1); }}>The emojis could not be loaded.</Problem> : <LoadingRows rows={4} label="Loading emojis"/>)}
       {(tab === "icons" || data) && !groups.length && <p role="status" data-icon-none="">Nothing found for “{query.trim()}”.</p>}
     </div>
-    {tab === "emoji" && !query.trim() && groups.length > 0 && <div data-icon-places="" role="group" aria-label="Categories">{groups.map(({ key, label, sign: Sign }) => <button key={key} type="button" aria-label={label} title={label} onClick={() => jump(key)}><Sign aria-hidden="true"/></button>)}</div>}
+    {tab === "emoji" && !query.trim() && groups.length > 0 && <div data-icon-places="" role="group" aria-label="Categories">{groups.map(({ key, label, sign: Sign }) => <button key={key} type="button" aria-label={label} onClick={() => jump(key)}><Sign aria-hidden="true"/></button>)}</div>}
     {active && <style>{`[id="${active}"] { outline: 2px solid var(--focus-soft); outline-offset: -2px; background: var(--accent); }`}</style>}
   </div>;
 }

@@ -35,7 +35,7 @@ function Pages({ pages, depth, props }: { pages: TreePage[]; depth: number; prop
 export function PageMenu({ page, siblings, align = "start", act }: { page: TreePage; siblings: TreePage[]; align?: "start" | "end"; act: (action: TreeAction, at?: HTMLElement | null) => void }) {
   const actions = visiblePageTreeActions(page.role, useNav().guest), title = pageTitle(page.title), index = siblings.indexOf(page), button = useRef<HTMLButtonElement>(null);
   return <DropdownMenu modal={false}>
-    <DropdownMenuTrigger asChild><button ref={button} type="button" data-page-menu="" aria-label={`More actions for ${title}`} title="More actions"><Ellipsis aria-hidden="true"/></button></DropdownMenuTrigger>
+    <DropdownMenuTrigger asChild><button ref={button} type="button" data-page-menu="" aria-label={`More actions for ${title}`} data-hint="More"><Ellipsis aria-hidden="true"/></button></DropdownMenuTrigger>
     <DropdownMenuContent align={align}>
       <DropdownMenuItem onSelect={() => act("open")}>Open</DropdownMenuItem>
       {actions.includes("share") && <DropdownMenuItem onSelect={() => act("share", button.current)}>{actions.includes("rename") ? "Share" : "Who can open it"}</DropdownMenuItem>}
@@ -60,9 +60,9 @@ function PageItem({ page, siblings, depth, props }: { page: TreePage; siblings: 
     <div data-tree-row="" data-parent={kids.length ? "" : undefined} style={{ "--indent": `${depth * 14}px` } as CSSProperties}>
       <Link to={pagePath(page.id)} data-tree-link="" aria-current={props.currentId === page.id ? "page" : undefined} onClick={event => { if (!event.metaKey && !event.ctrlKey && !event.shiftKey) props.close(); }}><span title={title}>{title}</span>{!page.inherits && <OnlySome/>}</Link>
       <span data-tree-sign="" aria-hidden="true"><PageIcon icon={page.icon}/></span>
-      {kids.length > 0 && <button type="button" data-tree-toggle="" aria-expanded={open} aria-label={`${open ? "Collapse" : "Expand"} ${title}`} onClick={() => props.onToggle(page.id)}><ChevronRight aria-hidden="true"/></button>}
+      {kids.length > 0 && <button type="button" data-tree-toggle="" data-hint={open ? "Collapse" : "Expand"} aria-expanded={open} aria-label={`${open ? "Collapse" : "Expand"} ${title}`} onClick={() => props.onToggle(page.id)}><ChevronRight aria-hidden="true"/></button>}
       <span data-tree-actions="">
-        {actions.includes("subpage") && <button type="button" aria-label={`Add a subpage to ${title}`} title="Add a subpage" aria-busy={props.busy || undefined} onClick={() => act("subpage")}><Plus aria-hidden="true"/></button>}
+        {actions.includes("subpage") && <button type="button" aria-label={`Add a subpage to ${title}`} data-hint="Add a subpage" aria-busy={props.busy || undefined} onClick={() => act("subpage")}><Plus aria-hidden="true"/></button>}
         <PageMenu page={page} siblings={siblings} act={act}/>
       </span>
     </div>
@@ -81,7 +81,7 @@ export function Favorites({ pages, currentId, close }: { pages: PageLink[]; curr
 export function PageTree({ onCreate, ...props }: TreeProps & { /** Missing for people who can't add a page here. */ onCreate?: () => void }) {
   const pages = props.children.get(top) ?? [];
   return <section aria-label="Pages">
-    <div data-tree-head=""><p data-side-caption="">Pages</p>{onCreate && <button type="button" aria-label="New page" title="New page" aria-busy={props.busy || undefined} onClick={() => { props.close(); onCreate(); }}><Plus aria-hidden="true"/></button>}</div>
+    <div data-tree-head=""><p data-side-caption="">Pages</p>{onCreate && <button type="button" aria-label="New page" aria-busy={props.busy || undefined} onClick={() => { props.close(); onCreate(); }}><Plus aria-hidden="true"/></button>}</div>
     {pages.length ? <Pages pages={pages} depth={0} props={props}/> : <p data-tree-empty="">{onCreate ? "Write your first page with the plus." : "Pages shared with you appear here."}</p>}
   </section>;
 }

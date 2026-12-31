@@ -120,16 +120,19 @@ export function PagesWorkspace({ identity, company, several, missing, menu, addr
   }, [currentId, lists]);
   // Team spaces became pages. An address that listed them leads home.
   useEffect(() => { if (/^\/settings(\/spaces\/?$|\/?\?(.*&)?section=spaces\b)/.test(address)) go("/", { replace: true }); else if (pathname === "/settings/spaces") go("/", { replace: true }); }, [address]);
-  // Notifications lie over the page as a step of their own in the browser's history, so Back closes them. Their old address, also in emails, opens them over Home.
+  // Notifications lie over the page as a step of their own in the browser's history, so Back closes them. The page can be scrolled meanwhile, so closing does not put its old place back. Their old address, also in emails, opens them over Home.
   const [notices, setNotices] = useState(() => !!(window.history.state as { notices?: boolean } | null)?.notices);
-  const showNotices = () => { if (!window.history.state?.notices) window.history.pushState({ ...window.history.state, notices: true }, "", window.location.href); setNotices(true); };
-  const leaveNotices = (path?: string) => {
+  const showNotices = () => { if (!window.history.state?.notices) { window.history.scrollRestoration = "manual"; window.history.pushState({ ...window.history.state, notices: true }, "", window.location.href); } setNotices(true); };
+  // `elsewhere`: something else was pressed. Going back in the history would arrive after it and could undo a page that opens because of it.
+  const leaveNotices = (path?: string, elsewhere = false) => {
     const to = path && href(path);
     if (to && to !== window.location.pathname + window.location.search) { setNotices(false); navigate(to, { replace: true }); window.scrollTo(0, 0); }
+    else if (elsewhere && window.history.state?.notices) { window.history.scrollRestoration = "auto"; window.history.replaceState({ ...window.history.state, notices: undefined }, ""); setNotices(false); }
     else if (window.history.state?.notices) window.history.back();
     else setNotices(false);
   };
-  useEffect(() => { const look = () => setNotices(!!window.history.state?.notices); window.addEventListener("popstate", look); return () => window.removeEventListener("popstate", look); }, []);
+  useEffect(() => { const look = () => { const on = !!window.history.state?.notices; if (!on) window.history.scrollRestoration = "auto"; setNotices(on); }; window.addEventListener("popstate", look); return () => window.removeEventListener("popstate", look); }, []);
+  useEffect(() => { if (!window.history.state?.notices) setNotices(false); }, [address]);
   const oldNotices = pathname === "/inbox" || (pathname === "/" && /[?&]view=inbox(&|$)/.test(address));
   useEffect(() => { if (oldNotices) window.setTimeout(() => { go("/", { replace: true }); showNotices(); }); }, [oldNotices]);
   const mark = page ? current?.icon : null;
@@ -142,7 +145,7 @@ export function PagesWorkspace({ identity, company, several, missing, menu, addr
       // With words selected in the page, the same keys make them a link, as before.
       if (event.target instanceof Element && event.target.closest('.bn-editor[contenteditable="true"]') && window.getSelection()?.toString().trim()) return;
       event.preventDefault(); event.stopImmediatePropagation();
-      if (!document.querySelector('[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]')) setFinding(true);
+      if (!document.querySelector('[role="dialog"][data-state="open"]:not([data-beside]), [role="alertdialog"][data-state="open"]')) setFinding(true);
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
@@ -250,12 +253,12 @@ export function PagesWorkspace({ identity, company, several, missing, menu, addr
         <Favorites pages={lists.favorites} currentId={currentId} close={close}/>
         <PageTree children={children} currentId={currentId} expanded={expanded} busy={busy} close={close} onToggle={toggle} onAction={act} onCreate={canWrite ? () => void createPage() : undefined}/>
       </> : loadError ? null : <LoadingRows rows={6} label="Loading pages"/>}
-      manage={[...guest ? [] : [{ href: href("/trash"), label: "Archive", icon: Archive }], { href: href("/inbox"), label: "Notifications", icon: Bell, count: unread || undefined }, { href: href("/settings"), label: "Settings", icon: Gear }]}
+      manage={[...guest ? [] : [{ href: href("/trash"), label: "Archive", icon: Archive }], { href: href("/inbox"), label: "Notifications", icon: Bell, count: unread || undefined, open: notices }, { href: href("/settings"), label: "Settings", icon: Gear }]}
       account={{ page: { href: href("/settings/profile"), label: "Your account" }, id: identity.user.id, name: identity.user.name, email: identity.user.email, role: roleLabel(company.role), image: identity.user.picture ? pictureUrl(companyId, { userId: identity.user.id, picture: identity.user.picture }) : undefined, signingOut,
         signOut: () => { setSigningOut(true); void logout().catch(failure => toast(errorMessage(failure), { problem: true })).finally(() => setSigningOut(false)); } }}
       current={page || missing ? "" : href(settings ? "/settings" : view === "archive" ? "/trash" : view === "home" ? "/" : `/${view}`)}
       crumbs={trail} headerEnd={<div ref={setSlot} data-page-actions=""/>}
-      onNavigate={(event, target) => { event.preventDefault(); if (target === href("/inbox")) window.setTimeout(showNotices); else navigate(target); }}>
+      onNavigate={(event, target) => { event.preventDefault(); if (target === href("/inbox")) window.setTimeout(notices ? leaveNotices : showNotices); else navigate(target); }}>
       {loadError ? <Problem retry={() => setAttempt(value => value + 1)}>{loadError}</Problem>
         : settings ? <Settings key={companyId} address={address} identity={identity} companyId={companyId} workspace={workspace} refresh={refresh} reload={async () => { await Promise.all([loadWorkspace(), reload()]); }}/>
         : <PageEnter page={pathname}>
