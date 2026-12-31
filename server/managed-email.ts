@@ -2,11 +2,12 @@ import { createHash } from "node:crypto";
 import { and, asc, eq, gt, inArray, isNull, like, lte } from "drizzle-orm";
 import type { Database, Transaction } from "./database.ts";
 import { decryptInvitationToken, encryptInvitationToken } from "./invitations.ts";
-import { managedEmailJobs, invitations, memberships, notifications, pages, user, verification } from "./schema.ts";
-import { effectiveRole } from "./permissions.ts";
+import { managedEmailJobs, invitations, memberships, pageInvitations, notifications, pages, user, verification } from "./schema.ts";
+import { effectiveRole, inWorkspace } from "./permissions.ts";
 import { reviewState } from "./review.ts";
 import { wantsEmail } from "./preferences.ts";
 import { EmailApiError, type EmailReceipt, type ManagedEmailApi } from "./managed-email-api.ts";
+import { invitationHolds } from "./page-sharing.ts";
 import { formattedEmail, type Mail, type MailProvider } from "./mail.ts";
 
 type Job = typeof managedEmailJobs.$inferSelect;
@@ -59,15 +60,20 @@ export async function outstandingReset(db: Transaction, actorId: string, now: Da
 
 // People who are in a workspace, or are invited (back) to one, can set a new password.
 async function mayRecover(db: Database | Transaction, userId: string, email: string, now: Date) {
-  const [member] = await db.select({ id: memberships.userId }).from(memberships).where(and(eq(memberships.userId, userId), eq(memberships.status, "active"))).limit(1);
+  const [member] = await db.select({ id: memberships.userId }).from(memberships).where(and(eq(memberships.userId, userId), inWorkspace)).limit(1);
   if (member) return true;
   const [invite] = await db.select({ id: invitations.id }).from(invitations)
     .where(and(eq(invitations.email, email), isNull(invitations.usedAt), isNull(invitations.cancelledAt), gt(invitations.expiresAt, now))).limit(1);
-  return Boolean(invite);
+  if (invite) return true;
+  const [page] = await db.select({ id: pageInvitations.id }).from(pageInvitations)
+    .where(and(eq(pageInvitations.email, email), isNull(pageInvitations.usedAt), isNull(pageInvitations.cancelledAt), gt(pageInvitations.expiresAt, now))).limit(1);
+  return Boolean(page);
 }
 
 async function permitted(db: Database | Transaction, job: Job, to: string, url: string, now: Date) {
   if (job.kind === "invitation") {
+    const [page] = await db.select().from(pageInvitations).where(eq(pageInvitations.id, job.subjectRef));
+    if (page) return page.email === to && await invitationHolds(db, page, now);
     const [row] = await db.select().from(invitations).where(eq(invitations.id, job.subjectRef));
     if (!row || row.email !== to || row.usedAt || row.cancelledAt || row.expiresAt <= now) return false;
     const [admin] = await db.select({ id: memberships.userId }).from(memberships).where(and(

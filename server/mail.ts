@@ -7,6 +7,11 @@ export type Mail = {
   url: string;
   company?: string;
   pageTitle?: string;
+  /** Who invites, and what the invited person may do on the page. */
+  inviter?: string;
+  pageRole?: "viewer" | "commenter" | "editor";
+  /** Set when the person joins the workspace, too. */
+  joins?: string;
   /** Public web address of the workspace's logo. */
   logo?: string;
   idempotencyKey?: string;
@@ -52,6 +57,16 @@ function unavailableMailProvider(message?: string, warningMode?: string): MailPr
 }
 
 function copyFor(message: Mail) {
+  if (message.kind === "invitation" && message.pageTitle && message.inviter) {
+    const may = message.pageRole === "editor" ? "edit" : message.pageRole === "commenter" ? "read and comment on" : "read";
+    return {
+      subject: `${message.inviter} shared “${message.pageTitle}” with you`,
+      context: message.joins ? `${message.inviter} invites you to join ${message.company} as ${message.joins}, starting with the page “${message.pageTitle}”.`
+        : `${message.inviter} invites you to ${may} the page “${message.pageTitle}” in ${message.company}.`,
+      action: "Open the page",
+      textAction: " Open it here",
+    };
+  }
   if (message.kind === "invitation") return {
     subject: `You’re invited to ${message.company ?? "Neander Team Wiki"}`,
     context: `You have been invited to ${message.company ?? "a Neander Team Wiki workspace"}.`,

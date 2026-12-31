@@ -1,4 +1,5 @@
 import { api, apiPathSegment, ApiError, noticeSession } from "./api.ts";
+import type { ManagedEmailStatus } from "./email-status";
 import { uuidPattern } from "../server/page-reference.ts";
 
 // Typed client for the Step 2 page routes in server/pages.ts. The server decides access; these helpers only shape requests.
@@ -69,7 +70,16 @@ export function pagesApi(companyId: string) {
     duplicate: (id: string) => api<{ id: string; count: number }>(`${base}/pages/${apiPathSegment(id)}/duplicate`, "POST", {}),
     access: (id: string) => api<AccessSummary>(`${base}/pages/${apiPathSegment(id)}/grants`),
     saveAccess: (id: string, body: { inherits: boolean; grants: Grant[]; confirmSelfLockout: boolean; /** The `sign` of what was on the screen. */ seen?: string }) => api<{ ok: true }>(`${base}/pages/${apiPathSegment(id)}/grants`, "PUT", body),
-    moveImpact: (id: string, body: { parentId: string | null }) => api<{ changed: boolean; token: string }>(`${base}/pages/${apiPathSegment(id)}/move-impact`, "POST", body),
+    accessImpact: (id: string, body: { inherits: boolean; grants: Grant[] }) => api<AccessImpact>(`${base}/pages/${apiPathSegment(id)}/grants-impact`, "POST", body),
+    share: (id: string, body: { people: Pick<Grant, "principalType" | "principalId">[]; emails: string[]; role: PageRole }) => api<{ added: Pick<Grant, "principalType" | "principalId">[]; invited: Sent[] }>(`${base}/pages/${apiPathSegment(id)}/share`, "POST", body),
+    /** Admins only: a member of the workspace who starts with this page. */
+    inviteMember: (pageId: string, email: string, role: "viewer" | "editor") => api<{ id: string; sent: boolean }>(`${base}/invitations`, "POST", { email, role, pageId }),
+    /** What can be done with an open invitation. One to the whole workspace has its own address, for admins. */
+    invitation(pageId: string, { id, workspaceInvitationId }: Pick<Invited, "id" | "workspaceInvitationId">) {
+      const path = workspaceInvitationId ? `${base}/invitations/${apiPathSegment(workspaceInvitationId)}` : `${base}/pages/${apiPathSegment(pageId)}/share/${apiPathSegment(id)}`;
+      return { setRole: (role: PageRole) => api(path, "PATCH", { role }), cancel: () => api(path, "DELETE", {}), resend: () => api<{ sent?: boolean }>(`${path}/resend`, "POST", {}), link: () => api<{ url: string }>(`${path}/link`, "POST", {}) };
+    },
+    moveImpact: (id: string, body: { parentId: string | null }) => api<AccessImpact>(`${base}/pages/${apiPathSegment(id)}/move-impact`, "POST", body),
     move: (id: string, body: { parentId: string | null; beforeId?: string; accessAcknowledgement?: string }) => api<{ ok: true }>(`${base}/pages/${apiPathSegment(id)}/move`, "POST", body),
     discard: (id: string) => api<{ gone: boolean }>(`${base}/pages/${apiPathSegment(id)}`, "DELETE", {}),
     archive: (id: string) => api<{ ok: true }>(`${base}/pages/${apiPathSegment(id)}/archive`, "POST", {}),
@@ -99,11 +109,16 @@ export function pagesApi(companyId: string) {
   };
 }
 export type PagesApi = ReturnType<typeof pagesApi>;
-export type Grant = { principalType: "user" | "group"; principalId: string; role: PageRole; name?: string };
+export type Grant = { principalType: "user" | "group"; principalId: string; role: PageRole; name?: string; guest?: boolean };
+type Affected = { id: string; name: string; guest: boolean };
+/** Who would be able to open the page, and who no longer. */
+export type AccessImpact = { changed: boolean; token: string; gains: Affected[]; loses: Affected[]; differs: Affected[] };
+export type Sent = { id: string; email: string; sent: boolean };
+export type Invited = { id: string; email: string; role: PageRole; workspaceInvitationId: string | null; open: boolean; emailStatus?: ManagedEmailStatus };
 export type AccessSummary = {
-  workspaceRole?: "admin" | "editor" | "viewer";
-  inherits: boolean; role: PageRole | null; canManage: boolean; grants: Grant[]; sign?: string;
-  inherited?: { source: string; grants: Grant[]; entriesVisible: boolean; workspaceAccess: boolean };
+  workspaceRole?: "admin" | "editor" | "viewer" | "guest";
+  inherits: boolean; role: PageRole | null; canManage: boolean; grants: Grant[]; sign?: string; /** Open invitations, for people who can change the access. */ invited?: Invited[];
+  inherited?: { source: string; grants: Grant[]; /** Added to a page above, and so on this one. */ extra?: Grant[]; entriesVisible: boolean; workspaceAccess: boolean };
 };
 /** `at` is what was pressed: the window opens there. */
 export type SharingTarget = { id: string; name: string; at?: HTMLElement | null };

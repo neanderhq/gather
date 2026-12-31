@@ -37,12 +37,13 @@ type Section = (typeof personal)[number][0] | (typeof company)[number][0];
 const icons: Record<Section, LucideIcon> = { profile: CircleUserRound, password: KeyRound, notifications: Bell, appearance: SunMoon, general: Settings2, members: Users, groups: Network, tags: Tags, "audit-log": History };
 // Everyone may look up who is here; the rest of the workspace belongs to administrators.
 const openToAll = new Set<Section>(["members", "groups"]);
-const allowed = (admin: boolean) => [...personal, ...company.filter(([key]) => admin || openToAll.has(key))];
-function sectionOf(address: string, admin: boolean): Section {
+// A guest has only their own settings.
+const allowed = (role: WorkspaceRole | undefined) => [...personal, ...company.filter(([key]) => role === "admin" || role !== "guest" && openToAll.has(key))];
+function sectionOf(address: string, role: WorkspaceRole | undefined): Section {
   const [path, query] = address.split("?"), asked = path.split("/")[2] || new URLSearchParams(query).get("section") || "profile";
-  return allowed(admin).find(([key]) => key === asked)?.[0] ?? "profile";
+  return allowed(role).find(([key]) => key === asked)?.[0] ?? "profile";
 }
-export const settingsTitle = (address: string, admin: boolean) => `${allowed(admin).find(([key]) => key === sectionOf(address, admin))![1]} settings`;
+export const settingsTitle = (address: string, role: WorkspaceRole) => `${allowed(role).find(([key]) => key === sectionOf(address, role))![1]} settings`;
 
 const countHead = "min-w-36 whitespace-nowrap tabular-nums";
 const nameButton = `font-medium text-left ${tapSmall}`;
@@ -51,7 +52,7 @@ type Props = { address: string; identity: Identity; companyId: string; workspace
 type Part = Props & { base: string; admin: boolean; workspace: Workspace; /** Runs one change, loads the lists again and says how it went. */ change: (path: string, method: string, body?: unknown, done?: string) => Promise<void>; quick: (path: string, method: string, body?: unknown, done?: string) => void };
 
 export function Settings(props: Props) {
-  const { address, identity, companyId, workspace, refresh, reload } = props, admin = identity.companies.find(item => item.companyId === companyId)?.role === "admin", section = sectionOf(address, admin), title = allowed(admin).find(([key]) => key === section)![1];
+  const { address, identity, companyId, workspace, refresh, reload } = props, role = identity.companies.find(item => item.companyId === companyId)?.role, admin = role === "admin", section = sectionOf(address, role), title = allowed(role).find(([key]) => key === section)![1];
   const base = `/api/companies/${apiPathSegment(companyId)}`;
   async function change(path: string, method: string, body?: unknown, done?: string) {
     try { await api(base + path, method, body ?? {}); if (done) toast(done); } finally { if (await refresh()) await reload(); }
@@ -71,7 +72,7 @@ export function Settings(props: Props) {
   return <div className="flex flex-col gap-6">
     <PageHeading title="Settings"/>
     <div className="flex flex-col gap-6 min-[1101px]:flex-row min-[1101px]:gap-8">
-      <nav ref={nav} aria-label="Settings" data-stick="" className="flex shrink-0 gap-1 max-[1100px]:static! max-[1100px]:m-0! max-[1100px]:w-full max-[1100px]:overflow-x-auto! min-[1101px]:w-[206px] min-[1101px]:flex-col">{group("You", personal)}{group("Workspace", allowed(admin).slice(personal.length))}</nav>
+      <nav ref={nav} aria-label="Settings" data-stick="" className="flex shrink-0 gap-1 max-[1100px]:static! max-[1100px]:m-0! max-[1100px]:w-full max-[1100px]:overflow-x-auto! min-[1101px]:w-[206px] min-[1101px]:flex-col">{group("You", personal)}{role !== "guest" && group("Workspace", allowed(role).slice(personal.length))}</nav>
       <section aria-labelledby="section-heading" className="flex min-w-0 flex-1 flex-col gap-3"><PageEnter page={section}><div className="flex flex-col gap-3">
         {!(part && (section === "groups" || section === "tags")) && <SectionTitle>{title}</SectionTitle>}
         {section === "profile" ? <Profile {...props}/> : section === "password" ? <Password/> : section === "notifications" ? <Notifications {...props}/> : section === "appearance" ? <Appearance/>
@@ -93,11 +94,11 @@ function Profile({ identity, companyId, refresh, reload }: Props) {
   const { user } = identity, role = identity.companies.find(item => item.companyId === companyId)?.role ?? "viewer";
   const done = async () => { await refresh(); await reload(); };
   return <><SavedAtOnce/><SettingRows>
-    <PictureSetting id="picture" label="Picture" photo help="Shown beside your name to everyone in the workspace." picture={pictureUrl(companyId, { userId: user.id, picture: user.picture })} empty={<InitialsAvatar id={user.id} name={user.name}/>}
+    <PictureSetting id="picture" label="Picture" photo help={role === "guest" ? "Shown beside your name on the pages shared with you." : "Shown beside your name to everyone in the workspace."} picture={pictureUrl(companyId, { userId: user.id, picture: user.picture })} empty={<InitialsAvatar id={user.id} name={user.name}/>}
       onSave={async picture => { await api("/api/me/picture", "PUT", { picture: await pictureText(picture) }); await done(); }}/>
     <InlineText id="name" label="Name" value={user.name} maxLength={80} autoComplete="name" onSave={async name => { await api("/api/me", "PATCH", { name }); await done(); }}/>
     <SettingRow id="email" label="Email" help="You sign in with this address, so it can’t be changed here."><span>{user.email}</span></SettingRow>
-    <SettingRow id="role" label="Role" help={role === "admin" ? "You manage this workspace." : "An admin manages your role."}><span>{roleLabel(role)}</span></SettingRow>
+    <SettingRow id="role" label="Role" help={role === "admin" ? "You manage this workspace." : role === "guest" ? "You see the pages shared with you and the pages inside them." : "An admin manages your role."}><span>{roleLabel(role)}</span></SettingRow>
   </SettingRows></>;
 }
 
@@ -160,7 +161,7 @@ function General({ identity, companyId, base, refresh, reload }: Part) {
   </SettingRows></>;
 }
 
-const PersonCell = ({ id, name, email, you }: { id?: string; name: string; email?: string; you?: boolean }) => <div className="flex min-w-52 items-center gap-3"><InitialsAvatar id={id} name={name} size="small"/><div className="min-w-0 whitespace-normal [overflow-wrap:anywhere]"><div className="font-medium">{name}{you && <span className="font-normal text-muted-foreground"> (you)</span>}</div>{email && <div className="text-muted-foreground">{email}</div>}</div></div>;
+const PersonCell = ({ id, name, email, you, guest }: { id?: string; name: string; email?: string; you?: boolean; guest?: boolean }) => <div className="flex min-w-52 items-center gap-3"><InitialsAvatar id={id} name={name} size="small"/><div className="min-w-0 whitespace-normal [overflow-wrap:anywhere]"><div className="font-medium">{name}{you && <span className="font-normal text-muted-foreground"> (you)</span>}{guest && <span data-guest-mark="">Guest</span>}</div>{email && <div className="text-muted-foreground">{email}</div>}</div></div>;
 /** A list tab, its search and its page in one place. The tab is in the address. */
 function useList(address: string, names: readonly string[]) {
   const nav = useNav(), asked = new URLSearchParams(address.split("?")[1] ?? "").get("tab") ?? "", tab = names.includes(asked) ? asked : names[0], [query, setText] = useState(""), [offset, setOffset] = useState(0);
@@ -173,16 +174,16 @@ const nothing = (query: string, clear: () => void, icon: ReactNode, title: strin
 
 const delivery: Partial<Record<ManagedEmailStatus, [Tone, string]>> = { rejected: ["critical", "Address refused the email"], expired: ["warning", "Email not sent"], uncertain: ["warning", "Email not confirmed"] };
 function Members({ address, identity, workspace, admin, base, change, quick }: Part) {
-  const active = workspace.members.filter(member => member.status === "active"), former = workspace.members.filter(member => member.status !== "active"), pending = workspace.invitations.filter(invite => !invite.usedAt);
+  const active = workspace.members.filter(member => member.status === "active"), guests = workspace.members.filter(member => member.status === "guest"), former = workspace.members.filter(member => member.status === "deactivated"), pending = workspace.invitations.filter(invite => !invite.usedAt);
   const list = useList(address, admin ? ["members", "invited", "deactivated"] : ["members"]), { tab, query, offset } = list;
-  const [chosen, setChosen] = useState<string[]>([]), nav = useNav(), asked = admin && new URLSearchParams(address.split("?")[1] ?? "").has("invite"), [invite, setInvite] = useState<{ email: string; role: WorkspaceRole } | null>(() => asked ? { email: "", role: "editor" } : null), [leaving, setLeaving] = useState<Member | null>(null), [stepDown, setStepDown] = useState<WorkspaceRole | null>(null);
+  const [chosen, setChosen] = useState<string[]>([]), nav = useNav(), asked = admin && new URLSearchParams(address.split("?")[1] ?? "").has("invite"), [invite, setInvite] = useState<{ email: string; role: WorkspaceRole } | null>(() => asked ? { email: "", role: "editor" } : null), [leaving, setLeaving] = useState<Member | null>(null), [joining, setJoining] = useState<{ member: Member; role: "viewer" | "editor" } | null>(null), [stepDown, setStepDown] = useState<WorkspaceRole | null>(null);
   const admins = active.filter(member => member.role === "admin").length, late = (item: (typeof pending)[number]) => new Date(item.expiresAt) <= new Date(), inRole = (role: string) => !chosen.length || chosen.includes(role);
-  const people = (tab === "deactivated" ? former : active).filter(member => matches(query, member.name, member.email) && inRole(member.role)), invited = pending.filter(item => matches(query, item.email) && inRole(item.role));
+  const people = (tab === "deactivated" ? former : [...active, ...guests]).filter(member => matches(query, member.name, member.email) && inRole(member.status === "guest" ? "guest" : member.role)), invited = pending.filter(item => matches(query, item.email) && inRole(item.role));
   const clear = () => { list.setQuery(""); setChosen([]); }, filtered = query || chosen.join();
   const setRole = (member: Member, role: WorkspaceRole) => member.userId === identity.user.id && role !== "admin" ? setStepDown(role) : quick(`/members/${member.userId}`, "PATCH", { role }, `${member.name} is now ${role === "viewer" ? "a viewer" : `an ${role}`}.`);
   async function copy(id: string, email: string) { try { await copyText((await api<{ url: string }>(`${base}/invitations/${id}/link`, "POST", {})).url); toast(`Invitation link for ${email} copied.`); } catch (failure) { toast(errorMessage(failure), { problem: true }); } }
   const roleSelect = (label: string, value: WorkspaceRole, onChange: (role: WorkspaceRole) => void, last = false) => <Select value={value} onValueChange={role => onChange(role as WorkspaceRole)}><SelectTrigger size="sm" aria-label={label} className="w-28"><SelectValue/></SelectTrigger><SelectContent>{roles.map(role => <SelectItem key={role.value} value={role.value} disabled={last && role.value !== "admin"}>{role.label}</SelectItem>)}</SelectContent></Select>;
-  const filter = <MultiSelect className="md:w-40" label="Role" all="All roles" many="roles" options={roles} value={chosen} onChange={value => { setChosen(value); list.setOffset(0); }}/>, search = <ListSearch label="Search people" placeholder="Search by name or email" value={query} onChange={list.setQuery}/>;
+  const filter = <MultiSelect className="md:w-40" label="Role" all="All roles" many="roles" options={guests.length ? [...roles, { value: "guest", label: "Guest" }] : roles} value={chosen} onChange={value => { setChosen(value); list.setOffset(0); }}/>, search = <ListSearch label="Search people" placeholder="Search by name or email" value={query} onChange={list.setQuery}/>;
   const table = tab === "invited" ? <><TableFrame label="Invited people"><Table>
       <TableHeader><TableRow><TableHead data-list-count="" className={countHead}>{count(invited.length, "invitation")}</TableHead><TableHead>Role</TableHead><TableHead>Status</TableHead><TableHead>Valid until</TableHead><Actions/></TableRow></TableHeader>
       <TableBody>{invited.slice(offset, offset + 25).map(item => { const [tone, text] = late(item) ? ["warning", "Expired"] as const : item.emailStatus && delivery[item.emailStatus] || ["info", "Invited"] as const; return <TableRow key={item.id}>
@@ -195,9 +196,10 @@ function Members({ address, identity, workspace, admin, base, change, quick }: P
     : <><TableFrame label={tab === "deactivated" ? "Deactivated people" : "Members"}><Table>
       <TableHeader><TableRow><TableHead data-list-count="" className={countHead}>{count(people.length, "person", "people")}</TableHead><TableHead>Role</TableHead><TableHead>Joined</TableHead>{admin && <Actions/>}</TableRow></TableHeader>
       <TableBody>{people.slice(offset, offset + 25).map(member => { const last = member.role === "admin" && member.status === "active" && admins === 1; return <TableRow key={member.userId}>
-        <TableCell><PersonCell id={member.userId} name={member.name} email={member.email} you={member.userId === identity.user.id}/></TableCell>
-        <TableCell>{admin && member.status === "active" ? roleSelect(`Role for ${member.name}`, member.role, role => setRole(member, role), last) : roleLabel(member.role)}</TableCell><TableCell className="whitespace-nowrap">{day(member.joinedAt)}</TableCell>
+        <TableCell><PersonCell id={member.userId} name={member.name} email={member.email} you={member.userId === identity.user.id} guest={member.status === "guest"}/></TableCell>
+        <TableCell>{admin && member.status === "active" ? roleSelect(`Role for ${member.name}`, member.role, role => setRole(member, role), last) : member.status === "guest" ? "Guest" : roleLabel(member.role)}</TableCell><TableCell className="whitespace-nowrap">{day(member.joinedAt)}</TableCell>
         {admin && <TableCell data-compact-actions="" className="text-right">{member.status === "active" ? <MoreMenu name={member.name} items={[{ label: "Deactivate", destructive: true, disabled: last, run: () => setLeaving(member) }]}/>
+          : member.status === "guest" ? <MoreMenu name={member.name} items={[{ label: "Make them a viewer", run: () => setJoining({ member, role: "viewer" }) }, { label: "Make them an editor", run: () => setJoining({ member, role: "editor" }) }, { label: "Remove", destructive: true, run: () => setLeaving(member) }]}/>
           : pending.some(item => item.email === member.email) ? <Status tone="info">Invited again</Status> : <Button variant="outline" size="sm" aria-label={`Invite ${member.name} again`} onClick={() => setInvite({ email: member.email, role: member.role })}>Invite again</Button>}</TableCell>}
       </TableRow>; })}</TableBody></Table>
       {!people.length && nothing(filtered, clear, <Users/>, tab === "deactivated" ? "Nobody is deactivated" : "No members", "People who leave are listed here. What they wrote keeps their name.")}
@@ -205,11 +207,13 @@ function Members({ address, identity, workspace, admin, base, change, quick }: P
   return <>
     {admin ? <Tabs value={tab} onValueChange={value => { setChosen([]); list.setTab(value); }} className="min-w-0 gap-3">
       {/* Tabs, filter and search share one row and stay where they are on every tab. Without room the search goes below first, then the filter. */}
-      <div data-tab-tools=""><div data-tab-row=""><SegmentTabs label="People" items={[["members", "Members", active.length], ["invited", "Invited", pending.length], ["deactivated", "Deactivated", former.length]]}/></div>{filter}
+      <div data-tab-tools=""><div data-tab-row=""><SegmentTabs label="People" items={[["members", "Members", active.length + guests.length], ["invited", "Invited", pending.length], ["deactivated", "Deactivated", former.length]]}/></div>{filter}
         <div data-tab-search="">{search}<Button onClick={() => setInvite({ email: "", role: "editor" })}><UserPlus aria-hidden="true"/>Invite people</Button></div></div>
       <TabsContent value={tab}><PanelEnter order={["members", "invited", "deactivated"].indexOf(tab)}><div className="flex flex-col gap-3">{table}</div></PanelEnter></TabsContent></Tabs> : <><div data-list-tools="">{filter}{search}</div>{table}</>}
     {invite && <InviteDialog initial={invite} close={() => { setInvite(null); if (asked) nav.go("/settings/members", { replace: true }); }} run={async value => { await change("/invitations", "POST", value, `${value.email} is invited.`); list.setTab("invited"); }}/>}
-    {leaving && <ConfirmDialog destructive title={`Deactivate ${leaving.name}?`} action="Deactivate" close={() => setLeaving(null)} run={() => change(`/members/${leaving.userId}`, "PATCH", { status: "deactivated" }, `${leaving.name} is deactivated.`)}>They can’t open this workspace any more. Other workspaces they are in stay as they are. What they wrote stays, with their name. You can invite them again later.</ConfirmDialog>}
+    {joining && <ConfirmDialog title={`Add ${joining.member.name} to the workspace?`} action={`Add as ${roleLabel(joining.role)}`} close={() => setJoining(null)} run={() => change(`/members/${joining.member.userId}`, "PATCH", { status: "active", role: joining.role }, `${joining.member.name} is a member now.`)}>They become a member and see everything members see. The pages shared with them stay shared.</ConfirmDialog>}
+    {leaving?.status === "guest" && <ConfirmDialog destructive title={`Remove ${leaving.name}?`} action="Remove" close={() => setLeaving(null)} run={() => change(`/members/${leaving.userId}`, "PATCH", { status: "deactivated" }, `${leaving.name} can’t open any page here now.`)}>They can’t open the pages shared with them any more. What they wrote stays, with their name.</ConfirmDialog>}
+    {leaving && leaving.status !== "guest" && <ConfirmDialog destructive title={`Deactivate ${leaving.name}?`} action="Deactivate" close={() => setLeaving(null)} run={() => change(`/members/${leaving.userId}`, "PATCH", { status: "deactivated" }, `${leaving.name} is deactivated.`)}>They can’t open this workspace any more. Other workspaces they are in stay as they are. What they wrote stays, with their name. You can invite them again later.</ConfirmDialog>}
     {stepDown && <ConfirmDialog title="Give up your admin role?" action={`Become ${stepDown === "viewer" ? "a viewer" : "an editor"}`} close={() => setStepDown(null)} run={() => change(`/members/${identity.user.id}`, "PATCH", { role: stepDown }, "Your role is changed.")}>You can’t undo this yourself. Another admin has to make you an admin again.</ConfirmDialog>}
   </>;
 }

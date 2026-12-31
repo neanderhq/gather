@@ -1,4 +1,4 @@
-import { and, eq, isNull, type SQL } from "drizzle-orm";
+import { and, eq, inArray, isNull, type SQL } from "drizzle-orm";
 import type { Database, Transaction } from "./database.ts";
 import { groupMembers, memberships, pageGrants, pages, spaces } from "./schema.ts";
 
@@ -10,14 +10,50 @@ const rank: Record<PageRole, number> = { viewer: 1, commenter: 2, editor: 3 };
 export const maxDepth = 512;
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-function capRole(role: PageRole | null, workspaceRole: string): PageRole | null {
-  return role && workspaceRole === "viewer" ? "viewer" : role;
+/** What someone is in a workspace. A guest is there only for the pages shared with them; "everyone in the workspace" never means guests. */
+export type Standing = "admin" | "editor" | "viewer" | "guest";
+export const inWorkspace = inArray(memberships.status, ["active", "guest"]);
+const higher = (left: PageRole | null, right: PageRole | null) => !left || right && rank[right] > rank[left] ? right : left;
+export const atLeast = (role: PageRole | null, need: PageRole) => !!role && rank[role] >= rank[need];
+
+function capRole(role: PageRole | null, standing: string): PageRole | null {
+  return role && standing === "viewer" ? "viewer" : role;
 }
 
-export async function activeMember(db: Db, companyId: string, userId: string) {
-  const [membership] = await db.select({ role: memberships.role }).from(memberships)
-    .where(and(eq(memberships.companyId, companyId), eq(memberships.userId, userId), eq(memberships.status, "active")));
-  return membership ?? null;
+export async function activeMember(db: Db, companyId: string, userId: string): Promise<{ role: Standing } | null> {
+  const [membership] = await db.select({ role: memberships.role, status: memberships.status }).from(memberships)
+    .where(and(eq(memberships.companyId, companyId), eq(memberships.userId, userId), inWorkspace));
+  return membership ? { role: membership.status === "guest" ? "guest" : membership.role } : null;
+}
+
+export type AccessPage = PageNode;
+type AccessGrant = Pick<typeof pageGrants.$inferSelect, "pageId" | "spaceId" | "principalType" | "principalId" | "role" | "additional">;
+// The access rule, evaluated in memory. From the page upwards: people added to a page on the way count, the nearest page with
+// a list of its own decides and ends the walk, and at the top it is the workspace. The highest role wins.
+export function accessReader(nodes: Map<string, PageNode>, grants: AccessGrant[]) {
+  const byPage = new Map<string, AccessGrant[]>(), bySpace = new Map<string, AccessGrant[]>();
+  for (const grant of grants) { const map = grant.pageId ? byPage : bySpace, key = (grant.pageId ?? grant.spaceId)!; map.set(key, [...map.get(key) ?? [], grant]); }
+  return (id: string, person: { userId: string; standing: Standing; groups: Set<string> }): PageRole | null => {
+    let current = nodes.get(id), role: PageRole | null = null;
+    if (!current || current.archivedRootId) return null;
+    if (person.standing === "admin") return "editor";
+    const own = (list: AccessGrant[] = []) => { for (const grant of list) if (grant.principalType === "user" ? grant.principalId === person.userId : person.groups.has(grant.principalId)) role = higher(role, grant.role); };
+    const seen = new Set<string>();
+    while (current && !seen.has(current.id) && seen.size < maxDepth) {
+      seen.add(current.id);
+      const list = byPage.get(current.id) ?? [];
+      if (!current.inherits) { own(list); return capRole(role, person.standing); }
+      own(list.filter(grant => grant.additional));
+      if (!current.parentId) {
+        const chosen = current.spaceId ? bySpace.get(current.spaceId) ?? [] : [];
+        if (person.standing !== "guest") { if (chosen.length) own(chosen); else role = "editor"; }
+        return capRole(role, person.standing);
+      }
+      current = nodes.get(current.parentId);
+    }
+    // Broken or cyclic chains fail closed.
+    return null;
+  };
 }
 
 async function loadPage(db: Db, companyId: string, pageId: string): Promise<PageNode | null> {
@@ -35,10 +71,7 @@ async function explicitRole(db: Db, companyId: string, userId: string, target: S
   const groupIds = new Set((await db.select({ groupId: groupMembers.groupId }).from(groupMembers)
     .where(and(eq(groupMembers.companyId, companyId), eq(groupMembers.userId, userId)))).map(row => row.groupId));
   let role: PageRole | null = null;
-  for (const grant of grants) {
-    const applies = grant.principalType === "user" ? grant.principalId === userId : groupIds.has(grant.principalId);
-    if (applies && (!role || rank[grant.role] > rank[role])) role = grant.role;
-  }
+  for (const grant of grants) if (grant.principalType === "user" ? grant.principalId === userId : groupIds.has(grant.principalId)) role = higher(role, grant.role);
   return { hasGrants: true, role };
 }
 
@@ -50,15 +83,16 @@ async function spaceRoleFor(db: Db, companyId: string, userId: string, spaceId: 
   return access.hasGrants ? access.role : "editor";
 }
 
-// Walks up to the nearest page with explicit settings, ignoring archive state. Broken or cyclic chains fail closed.
-async function treeRole(db: Db, companyId: string, userId: string, pageId: string): Promise<PageRole | null> {
+// The same walk as accessReader for one page, ignoring archive state. Broken or cyclic chains fail closed.
+async function treeRole(db: Db, companyId: string, userId: string, pageId: string, standing: Standing): Promise<PageRole | null> {
   const seen = new Set<string>();
-  let current = await loadPage(db, companyId, pageId);
+  let current = await loadPage(db, companyId, pageId), role: PageRole | null = null;
   while (current) {
     if (seen.has(current.id) || seen.size >= maxDepth) return null;
     seen.add(current.id);
-    if (!current.inherits) return (await explicitRole(db, companyId, userId, eq(pageGrants.pageId, current.id))).role;
-    if (!current.parentId) return spaceRoleFor(db, companyId, userId, current.spaceId);
+    role = higher(role, (await explicitRole(db, companyId, userId, current.inherits ? and(eq(pageGrants.pageId, current.id), eq(pageGrants.additional, true))! : eq(pageGrants.pageId, current.id))).role);
+    if (!current.inherits) return role;
+    if (!current.parentId) return standing === "guest" ? role : higher(role, await spaceRoleFor(db, companyId, userId, current.spaceId));
     current = await loadPage(db, companyId, current.parentId);
   }
   return null;
@@ -71,17 +105,17 @@ export async function effectiveRole(db: Db, companyId: string, userId: string, p
   const page = await loadPage(db, companyId, pageId);
   if (!page || page.archivedRootId) return null;
   if (membership.role === "admin") return "editor";
-  return capRole(await treeRole(db, companyId, userId, page.id), membership.role);
+  return capRole(await treeRole(db, companyId, userId, page.id, membership.role), membership.role);
 }
 
 // Restoring an archived page needs editor access at the page that was archived (the root of the archived subtree).
 export async function canRestore(db: Db, companyId: string, userId: string, pageId: string): Promise<boolean> {
   const membership = await activeMember(db, companyId, userId);
-  if (!membership) return false;
+  if (!membership || membership.role === "guest") return false;
   const page = await loadPage(db, companyId, pageId);
   if (!page?.archivedRootId) return false;
   if (membership.role === "admin") return true;
-  return capRole(await treeRole(db, companyId, userId, page.archivedRootId), membership.role) === "editor";
+  return capRole(await treeRole(db, companyId, userId, page.archivedRootId, membership.role), membership.role) === "editor";
 }
 
 // True when making newParentId the parent of pageId would put the page under itself or one of its descendants.
@@ -102,7 +136,7 @@ export async function wouldCreateLoop(db: Db, companyId: string, pageId: string,
 
 export async function spaceRole(db: Db, companyId: string, userId: string, spaceId: string | null): Promise<PageRole | null> {
   const membership = await activeMember(db, companyId, userId);
-  if (!membership) return null;
+  if (!membership || membership.role === "guest") return null;
   if (spaceId) {
     const [space] = await db.select({ id: spaces.id }).from(spaces).where(and(eq(spaces.companyId, companyId), eq(spaces.id, spaceId), isNull(spaces.archivedAt)));
     if (!space) return null;
@@ -121,36 +155,8 @@ export async function visibleRoles(db: Db, companyId: string, userId: string): P
   const grants = await db.select().from(pageGrants).where(eq(pageGrants.companyId, companyId));
   const groupIds = new Set((await db.select({ groupId: groupMembers.groupId }).from(groupMembers)
     .where(and(eq(groupMembers.companyId, companyId), eq(groupMembers.userId, userId)))).map(row => row.groupId));
-  const explicit = (matches: (grant: typeof grants[number]) => boolean) => {
-    let role: PageRole | null = null;
-    for (const grant of grants.filter(matches)) {
-      const applies = grant.principalType === "user" ? grant.principalId === userId : groupIds.has(grant.principalId);
-      if (applies && (!role || rank[grant.role] > rank[role])) role = grant.role;
-    }
-    return role;
-  };
-  const spaceRoles = new Map<string | null, PageRole | null>();
-  const forSpace = (spaceId: string | null) => {
-    if (!spaceId) return "editor" as const;
-    if (!spaceRoles.has(spaceId)) spaceRoles.set(spaceId, grants.some(grant => grant.spaceId === spaceId) ? explicit(grant => grant.spaceId === spaceId) : "editor");
-    return spaceRoles.get(spaceId)!;
-  };
-  const byId = new Map(nodes.map(node => [node.id, node]));
-  for (const node of nodes) {
-    if (node.archivedRootId) continue;
-    if (membership.role === "admin") { roles.set(node.id, "editor"); continue; }
-    const seen = new Set<string>();
-    let current: PageNode | undefined = node, role: PageRole | null = null;
-    while (current && !seen.has(current.id) && seen.size < maxDepth) {
-      seen.add(current.id);
-      const id = current.id;
-      if (!current.inherits) { role = explicit(grant => grant.pageId === id); break; }
-      if (!current.parentId) { role = forSpace(current.spaceId); break; }
-      current = byId.get(current.parentId);
-    }
-    const capped = capRole(role, membership.role);
-    if (capped) roles.set(node.id, capped);
-  }
+  const roleOf = accessReader(new Map(nodes.map(node => [node.id, node])), grants), person = { userId, standing: membership.role, groups: groupIds };
+  for (const node of nodes) { const role = roleOf(node.id, person); if (role) roles.set(node.id, role); }
   return roles;
 }
 

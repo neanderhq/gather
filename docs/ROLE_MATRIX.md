@@ -6,13 +6,13 @@ Source-checked on November 25, 2026. The current feature and verification status
 
 Workspace membership is **Admin, Editor or Viewer**. Page grants are **editor, commenter or viewer**. A workspace Editor is not automatically an editor of a restricted page. Matching user/group grants combine at the highest role. Workspace Viewers are capped at viewer even if granted editor or commenter.
 
-**Owner** is the person responsible for a page, not a workspace role or superuser. **Guest** is not implemented: a nonmember has no private workspace access. A **public link** is a bearer link to a separately published, immutable snapshot, not membership or live page access.
+**Owner** is the person responsible for a page, not a workspace role or superuser. A **guest** is not a member: they are invited to a page by email and can open that page and the pages inside it, nothing else. A **public link** is a bearer link to a separately published, immutable snapshot, not membership or live page access.
 
 ## Action matrix
 
 All private actions require active membership in the same workspace. Except restore and publication management, page actions below refer to active pages. “Editor”, “Commenter” and “Viewer” columns mean the **effective page role**, after inheritance and the workspace Viewer cap. “Conditional” means ownership alone grants nothing for that action; apply the effective-role/destination rules below.
 
-| Action | Page owner | Workspace Admin | Effective Editor | Effective Commenter | Effective Viewer | Guest/nonmember | Public link holder |
+| Action | Page owner | Workspace Admin | Effective Editor | Effective Commenter | Effective Viewer | Nonmember | Public link holder |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | View | Conditional | Yes | Yes | Yes | Yes | No | Snapshot only |
 | Edit/rename/upload/tags/restore revision | Conditional | Yes | Yes | No | No | No | No |
@@ -27,7 +27,24 @@ All private actions require active membership in the same workspace. Except rest
 | Manage members/invitations/groups | Only if workspace Admin | Yes | Only if workspace Admin | No | No | No | No |
 | Browse paginated audit log | No | Yes | No | No | No | No | No |
 
+**Creating a workspace** depends on no page: every active member (Admin, Editor or Viewer) of any workspace can create another one and becomes the Admin of that new one only. Their role in the workspaces they are already in stays the same, and nobody from those gets access to the new one. Somebody who is only a guest cannot create one. The same request sent twice makes one workspace; a person can create 5 in an hour and 20 in all.
+
 An effective Commenter/Viewer on one restricted page may be an editor at a different destination; page-local roles do not govern creation elsewhere. The audit log is available only to workspace Admins and is paginated; non-admin requests are denied. Resolved audit targets may show a page title or member name/email while retaining the raw target ID; cross-company labels are not revealed. Public readers can read/copy the snapshot HTML; there is no public Markdown export API. A user may manually use its Save as PDF action, which invokes OS/browser printing, not a server-generated PDF download.
+
+### Guests
+
+A guest has an account and a `guest` membership without a workspace role. What they can open comes only from the pages shared with them, so “Everyone in the workspace” never includes them.
+
+- **Can, on a page shared with them and the pages inside it:** read, with comments, versions, activity, files and Markdown export. A commenter also comments. An editor also edits text, title, icon, tags and files, adds pages inside it and restores versions.
+- **Never, with any page role:** see or change who has access, invite, move, reorder, duplicate, archive, restore archived pages, import, publish, change the owner or the review, open the archive, the audit log or any workspace setting, or list members, groups and invitations. `server/guest-access.ts` lists what a guest may ask for; every other address is refused.
+- A page inside with its own list of people stays closed unless the guest is on that list. A page above that the guest cannot open is not mentioned at all.
+- Mentions in comments reach a guest who can open the page. A guest sees names, not email addresses, and mentioning somebody tells them nothing about who is in the workspace.
+
+**Inviting.** Whoever can edit a page and is a member may share it with members, groups and new addresses, as viewer, commenter or editor. Sharing only adds access. Adding somebody to the whole workspace is for Admins. An invitation works for 48 hours, once, only for the invited address, and only while its sender can still edit the page. A link opens only the page it names. The answer is the same whether or not the address has an account elsewhere.
+
+**Ending.** Taking a guest off a page closes it with the next request. Removing a guest in Settings also removes all their page access here. Making a guest a member keeps the pages shared with them.
+
+A copied link proves only that somebody has the link. If the address has no account yet, the person who opens it chooses the password, so send it to nobody but the invited person.
 
 ### Important boundaries
 

@@ -68,7 +68,7 @@ export function createManagedIdentity(db: Database, provider: IdentityPlatform, 
   }
 
   async function register(data: Registration,
-      authorize: (tx: Transaction) => Promise<void>, enroll: (tx: Transaction, userId: string) => Promise<void>) {
+      authorize: (tx: Transaction) => Promise<{ verified: boolean }>, enroll: (tx: Transaction, userId: string) => Promise<void>) {
     const scope = registrationScope({ email: data.email, name: data.name, companyName: data.companyName, inviteToken: data.inviteToken });
     const userId = await db.transaction(async tx => {
       const [prior] = await tx.select().from(managedIdentities).where(eq(managedIdentities.email, data.email)).for("update");
@@ -102,10 +102,11 @@ export function createManagedIdentity(db: Database, provider: IdentityPlatform, 
         return fail(409, "An account with this email already exists. Sign in instead.");
       }
       if (binding.phase === "enrolled") return;
-      await authorize(tx);
+      // Only an invitation to the workspace proves the address. The link to a page can be copied by everyone who shares it.
+      const { verified } = await authorize(tx);
       let record = await native(() => provider.find(userId));
       if (!record) {
-        await native(() => provider.prepare(userId, data.email, !!data.inviteToken));
+        await native(() => provider.prepare(userId, data.email, verified));
         record = await native(() => provider.find(userId));
       }
       assigned(record, binding, false);

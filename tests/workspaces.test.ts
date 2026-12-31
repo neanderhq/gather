@@ -6,7 +6,7 @@ import { createApp } from "../server/app.ts";
 import { openDatabase } from "../server/database.ts";
 import type { Mail } from "../server/mail.ts";
 import * as schema from "../server/schema.ts";
-import { maxCreatedWorkspaces } from "../server/workspaces.ts";
+import { maxCreatedPerHour, maxCreatedWorkspaces } from "../server/workspaces.ts";
 
 const origin = "http://127.0.0.1:5173", password = "A long unique test password 42!";
 const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(40, 1)]).toString("base64");
@@ -69,15 +69,71 @@ test("an admin creates another workspace and is its admin", async context => {
   assert.equal((await store.db.select().from(schema.companies).where(eq(schema.companies.name, "Bad logo"))).length, 0);
   assert.equal((await alex.raw("/api/companies", "POST", { requestId: randomUUID(), name: "Elsewhere" }, { origin: "https://elsewhere.test" })).status, 403);
 
-  // Editors and viewers switch, they do not create.
-  await store.db.update(schema.memberships).set({ role: "viewer" }).where(eq(schema.memberships.userId, sam.userId));
-  await add(alex.companyId, sam.userId, "editor");
-  assert.equal((await sam.request("/api/me")).data.canCreateWorkspace, false);
-  assert.equal((await create(sam, "Not allowed")).status, 403);
   assert.equal(me.canCreateWorkspace, true);
 
-  await store.db.insert(schema.auditEvents).values(Array.from({ length: maxCreatedWorkspaces }, () => ({ id: randomUUID(), companyId, actor: alex.userId, action: "company.created", target: alex.userId })));
+  const madeBefore = (count: number, timestamp: Date) => store.db.insert(schema.auditEvents).values(Array.from({ length: count }, () => ({ id: randomUUID(), companyId, actor: alex.userId, action: "company.created", target: alex.userId, timestamp })));
+  // Alex signed up and created two within this hour.
+  await madeBefore(maxCreatedPerHour - 3, new Date());
+  assert.equal((await create(alex, "Too fast")).status, 429);
+  assert.equal((await alex.request("/api/companies", "POST", body)).status, 200, "the same request again still finds its workspace");
+  const earlier = new Date(Date.now() - 2 * 3_600_000);
+  await store.db.update(schema.auditEvents).set({ timestamp: earlier }).where(eq(schema.auditEvents.actor, alex.userId));
+  assert.equal((await create(alex, "An hour later")).status, 200);
+  await madeBefore(maxCreatedWorkspaces, earlier);
   assert.equal((await create(alex, "One too many")).status, 409);
+});
+
+for (const role of ["admin", "editor", "viewer"] as const) for (const several of [false, true]) {
+  test(`${role} with ${several ? "several workspaces" : "one workspace"} creates another, which has only them in it`, async context => {
+    const { store, join, add, create } = await setup(context);
+    const alex = await join("Alex"), rio = await join("Rio"), sam = await join("Sam");
+    // Sam only belongs to workspaces of other people.
+    await store.db.update(schema.memberships).set({ status: "deactivated" }).where(eq(schema.memberships.userId, sam.userId));
+    await add(alex.companyId, sam.userId, role);
+    if (several) await add(rio.companyId, sam.userId, role);
+    const alexBase = `/api/companies/${alex.companyId}`, note = (await alex.request(`${alexBase}/pages`, "POST", { title: "Only for Alex Company" })).data;
+    const before = (await sam.request("/api/me")).data;
+    assert.equal(before.canCreateWorkspace, true);
+
+    const made = await create(sam, "Sam’s own");
+    assert.equal(made.status, 200, JSON.stringify(made.data));
+    const after = (await sam.request("/api/me")).data, base = `/api/companies/${made.data.companyId}`;
+    const roles = (me: any) => me.companies.map((item: any) => `${item.companyId} ${item.role}`).sort();
+    assert.deepEqual(roles(after), [...roles(before), `${made.data.companyId} admin`].sort(), "the roles before stay the same");
+
+    const home = (await sam.request(base)).data;
+    assert.deepEqual([home.members.map((item: any) => item.userId), home.groups, home.invitations], [[sam.userId], [], []]);
+    assert.deepEqual((await sam.request(`${base}/pages`)).data.pages, []);
+    assert.equal((await sam.request(`${base}/pages/${note.id}`)).status, 404, "a page of the first one is not in the new one");
+    // Admins of the first one get nothing of the new one.
+    const secret = await sam.request(`${base}/pages`, "POST", { title: "Only for Sam" });
+    assert.equal(secret.status, 200);
+    assert.deepEqual([(await alex.request(base)).status, (await alex.request(`${base}/pages`)).status, (await alex.request(`${base}/pages/${secret.data.id}`)).status, (await alex.request(`${alexBase}/pages/${secret.data.id}`)).status, (await alex.request("/api/me")).data.companies.length], [403, 404, 404, 404, 1]);
+    // Admin there is not admin here.
+    if (role !== "admin") assert.equal((await sam.request(alexBase, "PATCH", { name: "Taken over" })).status, 403);
+  });
+}
+
+test("guests and people who were deactivated do not create workspaces", async context => {
+  const { store, join, add, create } = await setup(context);
+  const alex = await join("Alex"), rio = await join("Rio"), sam = await join("Sam");
+  const mine = eq(schema.memberships.userId, sam.userId), count = () => store.db.$count(schema.companies), before = await count();
+  await store.db.update(schema.memberships).set({ status: "deactivated" }).where(mine);
+  await store.db.insert(schema.memberships).values([alex, rio].map(({ companyId }) => ({ companyId, userId: sam.userId, role: "viewer" as const, status: "guest" as const })));
+  const me = (await sam.request("/api/me")).data;
+  assert.deepEqual([me.companies.length, me.canCreateWorkspace], [2, false], "a guest of several still switches");
+  assert.equal((await create(sam, "Not allowed")).status, 403);
+  // Deactivated in one, a guest in the other.
+  await store.db.update(schema.memberships).set({ status: "deactivated", role: "admin" }).where(and(mine, eq(schema.memberships.companyId, rio.companyId)));
+  assert.equal((await sam.request("/api/me")).data.canCreateWorkspace, false);
+  assert.equal((await create(sam, "Not allowed")).status, 403);
+  await store.db.update(schema.memberships).set({ status: "deactivated" }).where(mine);
+  assert.equal((await create(sam, "Not allowed")).status, 403);
+  assert.equal(await count(), before);
+  // Deactivated in one and a member of another: allowed.
+  const own = await join("Kim"); await add(alex.companyId, own.userId, "editor");
+  await store.db.update(schema.memberships).set({ status: "deactivated" }).where(and(eq(schema.memberships.userId, own.userId), eq(schema.memberships.companyId, own.companyId)));
+  assert.equal((await create(own, "Kim again")).status, 200);
 });
 
 test("a role counts in its own workspace, and leaving one leaves the others alone", async context => {

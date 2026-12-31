@@ -54,7 +54,7 @@ const views = { "/": ["home", "Home"], "/search": ["search", "Search"], "/review
 
 /** One workspace, with everything a signed-in person sees in it. The frame stays in place while the page inside it changes. */
 export function PagesWorkspace({ identity, company, several, missing, menu, address, navigate, refresh, logout }: { identity: Identity; company: Identity["companies"][number]; several: boolean; /** The address names a workspace this person is not in. */ missing: boolean; menu?: NonNullable<ComponentProps<typeof AppShell>["workspace"]>["menu"]; address: string; navigate: (path: string, options?: { replace?: boolean }) => void; refresh: () => Promise<boolean>; logout: () => Promise<void> }) {
-  const { companyId, name: companyName } = company, admin = company.role === "admin", canWrite = canManageWorkspacePages(company.role);
+  const { companyId, name: companyName } = company, admin = company.role === "admin", guest = company.role === "guest", canWrite = canManageWorkspacePages(company.role);
   const client = useMemo(() => pagesApi(companyId), [companyId]), collaboration = useMemo(() => collabApi(companyId), [companyId]);
   const [workspace, setWorkspace] = useState<Workspace | null>(null), [lists, setLists] = useState<Lists | null>(null), [loadError, setLoadError] = useState(""), [attempt, setAttempt] = useState(0), [busy, setBusy] = useState(false), [signingOut, setSigningOut] = useState(false);
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set()), [dialog, setDialog] = useState<Open>(null), [sharing, setSharing] = useState<SharingTarget | null>(null), [version, setVersion] = useState(0), [archiveVersion, setArchiveVersion] = useState(0);
@@ -64,17 +64,17 @@ export function PagesWorkspace({ identity, company, several, missing, menu, addr
   const unsaved = useRef(false), creating = useRef(false), blank = useRef<string | null>(null), seen = useRef<string | null>(null);
 
   const href = (path: string) => several ? `${path}${path.includes("?") ? "&" : "?"}company=${encodeURIComponent(companyId)}` : path;
-  const nav: Nav = { href, go: (path, options) => navigate(href(path), options) };
+  const nav: Nav = { href, guest, go: (path, options) => navigate(href(path), options) };
   const go = nav.go, open = (id: string) => go(pagePath(id));
   const pathname = address.split(/[?#]/, 1)[0];
   const reference = pathname.startsWith("/p/") ? decodePageReference(pathname.slice(3)) ?? "" : "";
   const currentId = uuidPattern.test(reference) ? reference.toLowerCase() : (reference && lists?.pages.find(page => page.slug === reference)?.id) || null;
-  const settings = !missing && pathname.startsWith("/settings"), page = pathname.startsWith("/p/"), [view, title] = views[pathname as keyof typeof views] ?? views["/"];
+  const settings = !missing && pathname.startsWith("/settings"), page = pathname.startsWith("/p/"), [view, title] = views[(guest && /^\/(review-due|trash)/.test(pathname) ? "/" : pathname) as keyof typeof views] ?? views["/"];
   const children = useMemo(() => childrenMap(lists?.pages ?? []), [lists]);
   const byId = useMemo(() => new Map((lists?.pages ?? []).map(item => [item.id, item])), [lists]);
   const pictures = useMemo(() => Object.fromEntries((workspace?.members ?? []).flatMap(person => { const url = pictureUrl(companyId, person); return url ? [[person.userId, url]] : []; })), [workspace, companyId]);
   const current = currentId ? lists?.pages.find(item => item.id === currentId) : undefined;
-  useTitle(settings ? settingsTitle(address, admin) : page ? (current || crumbs.length ? pageTitle(current?.title ?? crumbs.at(-1)?.title) : "Page") : missing ? "Not found" : title);
+  useTitle(settings ? settingsTitle(address, company.role) : page ? (current || crumbs.length ? pageTitle(current?.title ?? crumbs.at(-1)?.title) : "Page") : missing ? "Not found" : title);
 
   // An answer that was asked for before a later change does not undo that change on the screen.
   const asked = useRef(0);
@@ -100,6 +100,24 @@ export function PagesWorkspace({ identity, company, several, missing, menu, addr
     const timer = window.setInterval(look, 20_000);
     return () => { window.removeEventListener("focus", look); window.clearInterval(timer); };
   }, [quietly]);
+  // What is not shared with a guest any more disappears within seconds, not at the next look.
+  useEffect(() => {
+    if (!guest) return;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState !== "visible" || creating.current) return;
+      void client.tree().then(tree => { if (latest.current.lists && tree.pages.map(item => `${item.id}${item.role}`).sort().join() !== latest.current.lists.pages.map(item => `${item.id}${item.role}`).sort().join()) quietly(); }).catch(() => undefined);
+    }, 5_000);
+    return () => window.clearInterval(timer);
+  }, [guest, client, quietly]);
+  // Other pages can also mean that the guest is a member now.
+  useEffect(() => { if (guest && lists) void refresh().catch(() => undefined); }, [guest, lists]);
+  // The open page left the list, or may be edited now or not any more: it is asked for again. Words that are not saved yet stay on the screen.
+  const shownRole = useRef<{ id: string; role: string } | null>(null);
+  useEffect(() => {
+    const before = shownRole.current, role = currentId && lists ? byId.get(currentId)?.role ?? "" : null;
+    shownRole.current = currentId && role !== null ? { id: currentId, role } : null;
+    if (before && before.id === currentId && role !== null && before.role && before.role !== role && !unsaved.current && !busy) setVersion(value => value + 1);
+  }, [currentId, lists]);
   // Team spaces became pages. An address that listed them leads home.
   useEffect(() => { if (/^\/settings(\/spaces\/?$|\/?\?(.*&)?section=spaces\b)/.test(address)) go("/", { replace: true }); else if (pathname === "/settings/spaces") go("/", { replace: true }); }, [address]);
   // Notifications lie over the page as a step of their own in the browser's history, so Back closes them. Their old address, also in emails, opens them over Home.
@@ -226,13 +244,13 @@ export function PagesWorkspace({ identity, company, several, missing, menu, addr
       workspace={{ name: companyName, logo: company.logo, menu }}
       search={() => { window.setTimeout(() => setFinding(true)); }}
       groups={[{ caption: "Workspace", items: [
-        { href: href("/"), label: "Home", icon: House }, { href: href("/review-due"), label: "Review due", icon: ClipboardCheck },
+        { href: href("/"), label: "Home", icon: House }, ...guest ? [] : [{ href: href("/review-due"), label: "Review due", icon: ClipboardCheck }],
       ] }]}
       pages={close => lists ? <>
         <Favorites pages={lists.favorites} currentId={currentId} close={close}/>
         <PageTree children={children} currentId={currentId} expanded={expanded} busy={busy} close={close} onToggle={toggle} onAction={act} onCreate={canWrite ? () => void createPage() : undefined}/>
       </> : loadError ? null : <LoadingRows rows={6} label="Loading pages"/>}
-      manage={[{ href: href("/trash"), label: "Archive", icon: Archive }, { href: href("/inbox"), label: "Notifications", icon: Bell, count: unread || undefined }, { href: href("/settings"), label: "Settings", icon: Gear }]}
+      manage={[...guest ? [] : [{ href: href("/trash"), label: "Archive", icon: Archive }], { href: href("/inbox"), label: "Notifications", icon: Bell, count: unread || undefined }, { href: href("/settings"), label: "Settings", icon: Gear }]}
       account={{ page: { href: href("/settings/profile"), label: "Your account" }, id: identity.user.id, name: identity.user.name, email: identity.user.email, role: roleLabel(company.role), image: identity.user.picture ? pictureUrl(companyId, { userId: identity.user.id, picture: identity.user.picture }) : undefined, signingOut,
         signOut: () => { setSigningOut(true); void logout().catch(failure => toast(errorMessage(failure), { problem: true })).finally(() => setSigningOut(false)); } }}
       current={page || missing ? "" : href(settings ? "/settings" : view === "archive" ? "/trash" : view === "home" ? "/" : `/${view}`)}
@@ -241,21 +259,21 @@ export function PagesWorkspace({ identity, company, several, missing, menu, addr
       {loadError ? <Problem retry={() => setAttempt(value => value + 1)}>{loadError}</Problem>
         : settings ? <Settings key={companyId} address={address} identity={identity} companyId={companyId} workspace={workspace} refresh={refresh} reload={async () => { await Promise.all([loadWorkspace(), reload()]); }}/>
         : <PageEnter page={pathname}>
-          {page ? <PageView key={`${companyId}:${version}`} api={client} collab={collaboration} members={workspace?.members ?? []} userId={identity.user.id} isAdmin={admin} pageId={reference} icon={current?.icon} slot={slot} events={events}/>
+          {page ? <PageView key={`${companyId}:${version}`} api={client} collab={collaboration} members={workspace?.members ?? []} userId={identity.user.id} isAdmin={admin} guest={guest} pageId={reference} icon={current?.icon} slot={slot} events={events}/>
             : missing ? <EmptyState icon={<FileQuestion/>} title="Not found or you don’t have access" action={<Button variant="outline" onClick={() => go("/")}>Go to Home</Button>}>Ask a colleague for an invitation if you need this workspace.</EmptyState>
             : <div className="flex flex-col gap-6">
               {view === "archive" ? <ArchiveView key={companyId} api={client} version={archiveVersion} onRestore={(item: ArchivedPage) => restore(item)}/>
                 : view === "search" ? <SearchView key={companyId} api={collaboration} members={workspace?.members ?? []} pages={lists?.pages ?? []} address={address}/>
                 : view === "review-due" ? <ReviewDueView key={companyId} api={collaboration} pages={lists?.pages ?? []} userId={identity.user.id} role={company.role}/>
                 : <HomeView key={companyId} api={client} recent={lists?.recent ?? []} pages={lists?.pages ?? []} children={children} loading={!lists} onAction={act} actions={<CreateMenu label="New page" items={create}/>}
-                  empty={<EmptyState icon={<FileText/>} title={canWrite ? "Write your first page" : "No pages to read yet"} action={canWrite && <div className="flex flex-wrap justify-center gap-2"><CreateMenu label="New page" items={create}/>{admin && alone && <Button variant="outline" onClick={() => go("/settings/members?invite=1")}>Invite people</Button>}</div>}>{admin && alone ? "Start with a handbook for everyone, then invite the people who should read it and write with you." : canWrite ? "Start with a handbook for everyone, or a main page for one team." : "Pages appear here as soon as somebody shares them with you."}</EmptyState>}/>}
+                  empty={<EmptyState icon={<FileText/>} title={canWrite ? "Write your first page" : guest ? "Nothing is shared with you right now" : "No pages to read yet"} action={canWrite && <div className="flex flex-wrap justify-center gap-2"><CreateMenu label="New page" items={create}/>{admin && alone && <Button variant="outline" onClick={() => go("/settings/members?invite=1")}>Invite people</Button>}</div>}>{admin && alone ? "Start with a handbook for everyone, then invite the people who should read it and write with you." : canWrite ? "Start with a handbook for everyone, or a main page for one team." : "Pages appear here as soon as somebody shares them with you."}</EmptyState>}/>}
             </div>}
         </PageEnter>}
     </AppShell>
     {page && linkSigns && <style>{linkSigns}</style>}
     <NotificationsDrawer api={collaboration} feed={feed} open={notices} leave={leaveNotices}/>
     {finding && <SearchDialog api={collaboration} pagesApi={client} pages={lists?.pages ?? []} recent={lists?.recent ?? []} close={() => setFinding(false)}/>}
-    {sharing && <PermissionsPanel key={`${companyId}:${sharing.id}`} api={client} target={sharing} above={aboveOf(byId.get(sharing.id), byId)} members={workspace?.members ?? []} groups={workspace?.groups ?? []} onClose={() => setSharing(null)} onSaved={async () => { if (page) setVersion(value => value + 1); await Promise.all([reload(), loadWorkspace()]); }}/>}
+    {sharing && <PermissionsPanel key={`${companyId}:${sharing.id}`} api={client} target={sharing} above={aboveOf(byId.get(sharing.id), byId)} members={workspace?.members ?? []} groups={workspace?.groups ?? []} onClose={() => setSharing(null)} onInvited={async () => { await Promise.all([reload(), loadWorkspace()]); }} onSaved={async () => { if (page) setVersion(value => value + 1); await Promise.all([reload(), loadWorkspace()]); }}/>}
     {dialog?.kind === "template" && <TemplateChooser api={client} pages={lists?.pages ?? []} anywhere={canWrite} onClose={() => setDialog(null)} onCreated={id => { setDialog(null); quietly(); open(id); }}/>}
     {dialog?.kind === "import" && <ImportDialog api={client} pages={lists?.pages ?? []} close={() => setDialog(null)} onImported={async imported => { await reload(); toast(`${imported} ${imported === 1 ? "page was" : "pages were"} imported.`); }}/>}
     {dialog?.kind === "rename" && <NameDialog title="Rename page" label="Title" initial={dialog.page.title} placeholder="Untitled" min={0} max={200} close={() => setDialog(null)} run={async name => { await client.rename(dialog.page.id, name); openSaver(`${companyId}:${dialog.page.id}`)?.renamed(name); events.onTitle(dialog.page.id, name); await reload(); }}/>}

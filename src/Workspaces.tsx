@@ -67,7 +67,7 @@ export function Workspaces({ identity, address, navigate, refresh, check, logout
   if (searching) return <AppLoader mark={<RoundMark/>} label={`Opening ${productName}`}/>;
   return <>
     <PagesWorkspace key={companyId} identity={identity} company={company} several={several} missing={missing} address={lost ? homeOf(companyId) : address} navigate={navigate} refresh={refresh} logout={logout}
-      menu={(several || identity.canCreateWorkspace) && (({ rail, close }) => <WorkspaceMenu rail={rail} companies={companies} companyId={companyId} canCreate={identity.canCreateWorkspace} onOpen={check} onSwitch={open} onCreate={() => { close(); window.setTimeout(() => setCreating(true)); }}/>)}/>
+      menu={({ rail, close }) => <WorkspaceMenu rail={rail} companies={companies} companyId={companyId} canCreate={identity.canCreateWorkspace} onOpen={check} onSwitch={open} onCreate={() => { close(); window.setTimeout(() => setCreating(true)); }}/>}/>
     {creating && <NewWorkspaceDialog close={() => setCreating(false)} onRefused={check} onCreated={async (id, name) => { await refresh(); setCreating(false); open(id, name); }}/>}
     <AlertDialog open={asking !== null} onOpenChange={value => { if (!value) setAsking(null); }}><AlertDialogContent data-motion="dialog">
       <AlertDialogHeader><AlertDialogTitle>Switch workspace now?</AlertDialogTitle><AlertDialogDescription>{asking?.words}</AlertDialogDescription></AlertDialogHeader>

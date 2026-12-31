@@ -28,7 +28,8 @@ export function noticeSession(status: number, path: string) {
 }
 /** The server's answer to someone whose last workspace is gone. */
 export const noWorkspaceLeft = (error: unknown) => error instanceof ApiError && error.status === 403 && /access has been deactivated/.test(error.message);
-export type WorkspaceRole = "admin" | "editor" | "viewer";
+/** A guest only sees the pages shared with them. The three others are members. */
+export type WorkspaceRole = "admin" | "editor" | "viewer" | "guest";
 export type Identity = {
   user: { id: string; name: string; email: string; picture: string | null };
   preferences: { mentionEmail: boolean; reviewEmail: boolean };
@@ -46,7 +47,7 @@ export async function pictureText(file: Blob | null): Promise<string | null> {
   for (let at = 0; at < bytes.length; at += 8192) text += String.fromCharCode(...bytes.subarray(at, at + 8192));
   return btoa(text);
 }
-export type Member = { userId: string; name: string; email: string; role: WorkspaceRole; status: "active" | "deactivated"; joinedAt: string; picture: string | null };
+export type Member = { userId: string; name: string; email: string; role: WorkspaceRole; status: "active" | "deactivated" | "guest"; joinedAt: string; picture: string | null };
 export type Workspace = {
   company: { companyId: string; name: string };
   membership: { role: WorkspaceRole };

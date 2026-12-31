@@ -5,10 +5,11 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Label } from "@/components/ui/label";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { SecretInput } from "./house/secret-input";
-import { api, noWorkspaceLeft, type Identity, type WorkspaceRole } from "./api";
+import { api, ApiError, noWorkspaceLeft, type Identity, type WorkspaceRole } from "./api";
 import { returnFrom, withReturn } from "./returnTo";
 import { AppLoader } from "./house/motion";
-import { AuthBrand, errorMessage, roleLabel, RoundMark, useTitle } from "./shell";
+import { pagePath } from "./nav";
+import { AuthBrand, errorMessage, pageTitle, roleLabel, RoundMark, useTitle } from "./shell";
 import "./house/auth.css";
 
 type Go = (path: string) => void;
@@ -45,7 +46,7 @@ export function AuthMessage({ kind = "error", children }: { kind?: "error" | "no
 }
 const Submit = ({ busy, label, busyLabel, ...rest }: ComponentProps<"button"> & { busy: boolean; label: string; busyLabel: string }) => <button type="submit" data-action="primary" {...rest} disabled={busy || rest.disabled} aria-busy={busy}>{busy ? busyLabel : label}</button>;
 
-type Invite = { email: string; companyName: string; companyId: string; role: WorkspaceRole; hasAccount: boolean; logo: string | null };
+type Invite = { kind: "workspace" | "page"; email: string; companyName: string; companyId: string; role: WorkspaceRole | "commenter"; /** Not told for a page: whoever shares it can copy the link, too. */ hasAccount?: boolean; logo: string | null; page: { id: string; title: string; inviter: string } | null };
 type Invitation = Invite & { token: string };
 
 function EntryForm({ signup, invitation, onSuccess, onClosed, navigate }: { signup: boolean; invitation?: Invitation; onClosed?: () => void; onSuccess: () => Promise<void>; navigate: Go }) {
@@ -57,7 +58,7 @@ function EntryForm({ signup, invitation, onSuccess, onClosed, navigate }: { sign
       if (signup) await api("/api/register", "POST", { ...values, email, ...token });
       else await api("/api/auth/sign-in/email", "POST", { email, password: values.password, ...token });
       await onSuccess();
-    } catch (failure) { if (onClosed && noWorkspaceLeft(failure)) return onClosed(); setError(errorMessage(failure)); }
+    } catch (failure) { if (signup && invitation && failure instanceof ApiError && failure.status === 409) return setError("There is an account with this address already. Sign in instead."); if (onClosed && noWorkspaceLeft(failure)) return onClosed(); setError(errorMessage(failure)); }
     finally { setBusy(false); }
   }
   return <form data-auth-form="" method="post" onSubmit={submit} key={`${signup}-${invitation?.email ?? ""}`}>
@@ -68,7 +69,7 @@ function EntryForm({ signup, invitation, onSuccess, onClosed, navigate }: { sign
       {!signup && <button type="button" data-auth-link="" disabled={busy} onClick={() => navigate(withReturn("/forgot-password", returnFrom(window.location)))}>Forgot password?</button>}
     </PasswordField>
     {error && <AuthMessage>{error}</AuthMessage>}
-    <Submit busy={busy} busyLabel={signup ? "Creating your account…" : "Signing in…"} label={signup ? invitation ? "Create account and join" : "Create workspace" : invitation ? "Sign in and join" : "Sign in"}/>
+    <Submit busy={busy} busyLabel={signup ? "Creating your account…" : "Signing in…"} label={signup ? invitation ? invitation.page ? "Create account and open" : "Create account and join" : "Create workspace" : invitation ? invitation.page ? "Sign in and open" : "Sign in and join" : "Sign in"}/>
   </form>;
 }
 
@@ -116,14 +117,14 @@ export function RecoveryScreen({ reset, navigate }: { reset: boolean; navigate: 
 
 export function InvitationScreen({ identity, refresh, navigate, logout }: { identity: Identity | null; refresh: () => Promise<boolean>; navigate: Go; logout: () => Promise<void> }) {
   const token = new URLSearchParams(window.location.hash.slice(1)).get("token") ?? "";
-  const [invite, setInvite] = useState<Invite | null>(null), [error, setError] = useState(""), [busy, setBusy] = useState(false);
+  const [invite, setInvite] = useState<Invite | null>(null), [error, setError] = useState(""), [busy, setBusy] = useState(false), [knows, setKnows] = useState<boolean | null>(null);
   useEffect(() => {
     if (token.length !== 64) { setError("This invitation link is not complete."); return; }
     let active = true;
     api<Invite>("/api/invitations/preview", "POST", { token }).then(value => { if (active) setInvite(value); }).catch(failure => { if (active) setError(errorMessage(failure)); });
     return () => { active = false; };
   }, [token]);
-  const open = () => navigate(`/?company=${encodeURIComponent(invite!.companyId)}`);
+  const open = () => navigate(`${invite!.page ? pagePath(invite!.page.id) : "/"}?company=${encodeURIComponent(invite!.companyId)}`);
   async function accept() {
     setBusy(true); setError("");
     try { await api("/api/invitations/accept", "POST", { token }); await refresh(); open(); } catch (failure) { setError(errorMessage(failure)); } finally { setBusy(false); }
@@ -131,13 +132,17 @@ export function InvitationScreen({ identity, refresh, navigate, logout }: { iden
   if (!invite) return error
     ? <AuthFrame title="This invitation can’t be opened" tab="Invitation" description="Ask the person who invited you to send a new one."><div data-auth-form=""><AuthMessage>{error}</AuthMessage><button type="button" data-action="secondary" onClick={() => navigate(identity ? "/" : "/login")}>{identity ? "Back to your workspace" : "Back to sign in"}</button></div></AuthFrame>
     : <AppLoader mark={<RoundMark/>} label="Opening your invitation"/>;
-  const title = <Company invite={invite}/>;
-  if (identity?.companies.some(company => company.companyId === invite.companyId)) return <AuthFrame title={`You’re already in ${invite.companyName}`} tab="Invitation" description="There is nothing left to accept."><div data-auth-form="">{title}<button type="button" data-action="primary" onClick={open}>Open workspace</button></div></AuthFrame>;
-  if (identity && identity.user.email !== invite.email) return <AuthFrame title={`Join ${invite.companyName}`} tab="Invitation" description={<>This invitation is for <strong>{invite.email}</strong>.</>}><div data-auth-form="">{title}<AuthMessage kind="notice">You’re signed in as {identity.user.email}. Sign out, then sign in with the invited email address.</AuthMessage><button type="button" data-action="primary" onClick={() => void logout()}>Sign out</button></div></AuthFrame>;
-  if (identity) return <AuthFrame title={`Join ${invite.companyName}`} tab="Invitation" description={`You’ll join as ${roleLabel(invite.role)}. Your other workspaces stay as they are.`}><div data-auth-form="">{title}{error && <AuthMessage>{error}</AuthMessage>}<button type="button" data-action="primary" disabled={busy} aria-busy={busy} onClick={() => void accept()}>{busy ? "Joining…" : "Accept invitation"}</button></div></AuthFrame>;
-  const signup = !invite.hasAccount;
-  return <AuthFrame title={`Join ${invite.companyName}`} tab="Invitation" description={signup ? `Create your account to join as ${roleLabel(invite.role)}.` : `Sign in to join as ${roleLabel(invite.role)}. Your earlier work keeps your name.`}>
-    {title}
+  const logo = <Company invite={invite}/>, { page } = invite, guest = invite.kind === "page", here = identity?.companies.find(company => company.companyId === invite.companyId);
+  const heading = page ? `“${pageTitle(page.title)}”` : `Join ${invite.companyName}`, right = invite.role === "editor" ? "edit" : invite.role === "commenter" ? "read and comment on" : "read";
+  const story = !page ? "" : guest ? `${page.inviter} invites you to ${right} this page in ${invite.companyName}.` : `${page.inviter} invites you to join ${invite.companyName} as ${roleLabel(invite.role as WorkspaceRole)}, starting with this page.`;
+  // A guest who is invited to the whole workspace, and a member who gets another page, still have something to accept.
+  if (here && here.role !== "guest" && !guest && identity?.user.email === invite.email) return <AuthFrame title={`You’re already in ${invite.companyName}`} tab="Invitation" description="There is nothing left to accept."><div data-auth-form="">{logo}<button type="button" data-action="primary" onClick={open}>{page ? "Open the page" : "Open workspace"}</button></div></AuthFrame>;
+  if (identity && identity.user.email !== invite.email) return <AuthFrame title={heading} tab="Invitation" description={<>This invitation is for <strong>{invite.email}</strong>.</>}><div data-auth-form="">{logo}<AuthMessage kind="notice">You’re signed in as {identity.user.email}. Sign out, then sign in with the invited email address.</AuthMessage><button type="button" data-action="primary" onClick={() => void logout()}>Sign out</button></div></AuthFrame>;
+  if (identity) return <AuthFrame title={heading} tab="Invitation" description={page ? story : `You’ll join as ${roleLabel(invite.role as WorkspaceRole)}. Your other workspaces stay as they are.`}><div data-auth-form="">{logo}{error && <AuthMessage>{error}</AuthMessage>}<button type="button" data-action="primary" disabled={busy} aria-busy={busy} onClick={() => void accept()}>{busy ? "Joining…" : page ? "Open the page" : "Accept invitation"}</button></div></AuthFrame>;
+  const signup = invite.hasAccount === undefined ? !knows : !invite.hasAccount;
+  return <AuthFrame title={heading} tab="Invitation" description={page ? <>{story} {signup ? "Create your account to open it." : "Sign in to open it."}</> : signup ? `Create your account to join as ${roleLabel(invite.role as WorkspaceRole)}.` : `Sign in to join as ${roleLabel(invite.role as WorkspaceRole)}. Your earlier work keeps your name.`}
+    options={invite.hasAccount === undefined && <button type="button" data-action="secondary" onClick={() => setKnows(signup)}>{signup ? "I have an account" : "Create an account instead"}</button>}>
+    {logo}
     <EntryForm signup={signup} invitation={{ ...invite, token }} navigate={navigate} onSuccess={async () => { await refresh(); open(); }}/>
     {!signup && <div data-auth-options=""><AuthMessage kind="notice">Forgot your password? Set a new one, then open this invitation again.</AuthMessage></div>}
   </AuthFrame>;

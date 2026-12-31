@@ -252,7 +252,7 @@ a[data-news]:focus-visible::after { outline: 2px solid var(--ring); outline-offs
 
 /* Sharing: the window never grows past the screen, only its middle scrolls. */
 .pw-permissions:is([data-slot="popover-content"], [data-slot="dialog-content"]) { display: flex; flex-direction: column; gap: 16px; box-sizing: border-box; min-width: 0; min-height: 0; padding: 16px; overflow: hidden; overflow-wrap: anywhere; }
-.pw-permissions[data-slot="popover-content"] { width: 400px; max-width: calc(100vw - 24px); max-height: var(--radix-popover-content-available-height); border-radius: 12px; }
+.pw-permissions[data-slot="popover-content"] { width: 460px; max-width: calc(100vw - 24px); max-height: var(--radix-popover-content-available-height); border-radius: 12px; }
 .pw-permissions > * { min-width: 0; }
 .pw-permissions > h2 { flex-shrink: 0; margin: 0; padding-right: 24px; font-size: 14px; font-weight: 600; line-height: 20px; }
 .pw-permissions[data-slot="popover-content"] > h2 { padding-right: 0; }
@@ -266,6 +266,36 @@ a[data-news]:focus-visible::after { outline: 2px solid var(--ring); outline-offs
 .pw-permission-list, .pw-permission-summary { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
 .pw-permission-list li { display: grid; grid-template-columns: auto minmax(0, 1fr) 136px auto; align-items: center; gap: 8px; }
 .pw-permission-list li > span:not([data-avatar]) { display: -webkit-box; min-width: 0; overflow: hidden; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.pw-permission-list li > .pw-invited-name { display: block; }
+.pw-invited-name > span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pw-permission-list li > span > small { display: block; color: var(--muted-foreground); font-size: 12px; line-height: 16px; }
+.pw-invited-role { justify-self: start; padding-left: 12px; color: var(--muted-foreground); }
+.pw-permission-list .pw-invited-sign { display: grid; width: 30px; height: 30px; place-items: center; border-radius: 50%; background: var(--muted); color: var(--muted-foreground); }
+.pw-permission-list .pw-invited-sign > svg { width: 14px; height: 14px; }
+[data-guest-mark] { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 4px; background: var(--muted); color: var(--muted-foreground); font-size: 12px; font-weight: 500; line-height: 18px; white-space: nowrap; }
+.pw-permission-impact { margin: 0; color: var(--foreground); font-size: 14px; line-height: 20px; }
+.pw-share-with { display: grid; gap: 12px; }
+.pw-share-row { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) 124px auto; align-items: start; gap: 8px; }
+.pw-share-field { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; min-height: 36px; max-height: 120px; padding: 3px 4px; overflow-y: auto; border: 1px solid var(--input); border-radius: 8px; background: var(--background); cursor: text; }
+.pw-share-field:focus-within { border-color: var(--ring); box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring) 40%, transparent); }
+.pw-permissions[data-quiet] .pw-share-field:focus-within { border-color: var(--input); box-shadow: none; }
+.pw-share-field[aria-invalid] { border-color: var(--destructive); }
+.pw-share-field[data-disabled] { opacity: .55; }
+.pw-share-field > input { flex: 1 1 96px; min-width: 0; height: 28px; padding: 0 8px; border: 0; background: none; color: inherit; font: inherit; outline: none; }
+.pw-share-field > input::placeholder { color: var(--muted-foreground); }
+[data-share-chip] { display: inline-flex; align-items: center; max-width: 100%; height: 28px; padding-left: 8px; border-radius: 6px; background: var(--muted); font-size: 13px; }
+[data-share-chip] > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+[data-share-chip] > button { display: grid; flex: none; width: 24px; height: 28px; place-items: center; color: var(--muted-foreground); }
+[data-share-chip] svg { width: 12px; height: 12px; }
+.pw-share-found { position: absolute; z-index: 2; top: calc(100% + 4px); right: 0; left: 0; display: grid; max-height: 240px; margin: 0; padding: 4px; overflow-y: auto; border: 1px solid var(--border); border-radius: 10px; background: var(--popover); box-shadow: 0 8px 24px rgb(0 0 0 / 12%); list-style: none; }
+.pw-share-found > li { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 4px 8px; border-radius: 6px; cursor: pointer; }
+.pw-share-found > li[aria-selected="true"] { background: var(--accent); }
+.pw-share-found > li > span:last-child { display: grid; min-width: 0; }
+.pw-share-found small { overflow: hidden; color: var(--muted-foreground); font-size: 12px; line-height: 16px; text-overflow: ellipsis; white-space: nowrap; }
+.pw-permissions-body .pw-share-error { color: var(--destructive); }
+.pw-share-unsent { display: flex; align-items: center; gap: 12px; }
+.pw-share-unsent > p { flex: 1; min-width: 0; }
+.pw-share-unsent > button { flex: none; }
 .pw-permission-summary { margin-top: 8px; }
 .pw-permission-summary li { display: flex; justify-content: space-between; gap: 12px; }
 .pw-permission-summary li > :last-child { flex: none; color: var(--muted-foreground); }
@@ -274,8 +304,12 @@ a[data-news]:focus-visible::after { outline: 2px solid var(--ring); outline-offs
   body .pw-permissions[data-slot="dialog-content"] { top: auto; bottom: 0; left: 0; width: 100vw; max-width: none; max-height: 85dvh; padding-bottom: calc(16px + env(safe-area-inset-bottom)); border-width: 1px 0 0; border-radius: 16px 16px 0 0; translate: none; }
   .pw-permissions-foot > button { flex: 1; height: 44px; }
   .pw-permission-list li { grid-template-columns: auto minmax(0, 1fr) 124px auto; }
+  .pw-share-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .pw-share-field { grid-column: 1 / -1; min-height: 44px; padding-block: 7px; }
+  .pw-share-field > input { font-size: 16px; }
+  .pw-share-found { top: 48px; }
 }
-@media (min-width: 768px) { .pw-permissions[data-slot="dialog-content"] { max-width: 400px; max-height: calc(100dvh - 2rem); } }
+@media (min-width: 768px) { .pw-permissions[data-slot="dialog-content"] { max-width: 460px; max-height: calc(100dvh - 2rem); } }
 
 /* The editor supplies a bare checkbox without a wrapping label, so on a phone the box itself gets the room for a finger. */
 @media (max-width: 767px) {

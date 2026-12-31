@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { openDatabase, type Database } from "../server/database.ts";
 import { canMove, canRestore, effectiveRole, spaceRole, visibleRoles, wouldCreateLoop, type PageRole } from "../server/permissions.ts";
-import { moveImpact } from "../server/sharing.ts";
+import { accessImpact } from "../server/sharing.ts";
 import * as schema from "../server/schema.ts";
 
 // Company c1: admin, alice, bob, carol (deactivated), erin; group eng = bob + carol; team space s1.
@@ -115,7 +115,7 @@ test("pages-permissions: active company admins retain editor capability through 
   await db.delete(schema.pageGrants).where(eq(schema.pageGrants.pageId, child));
   assert.equal(await effectiveRole(db, "c1", "admin", child), "editor", "removing every grant cannot remove admin access");
   await db.update(schema.memberships).set({ status: "deactivated" }).where(and(eq(schema.memberships.companyId, "c1"), eq(schema.memberships.userId, "alice")));
-  assert.equal((await moveImpact(db, "c1", root, { parentId: destination, spaceId: null })).changed, false, "moving an admin-only tree does not warn that admins lose access");
+  assert.equal((await accessImpact(db, "c1", root, { parentId: destination, spaceId: null })).changed, false, "moving an admin-only tree does not warn that admins lose access");
 
   await db.update(schema.pages).set({ archivedRootId: root, archivedAt: new Date() }).where(eq(schema.pages.id, root));
   assert.equal(await effectiveRole(db, "c1", "admin", root), null);

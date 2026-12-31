@@ -60,7 +60,7 @@ test("coming back: a removed person returns with only the new role, and their wo
 
   const back = await invite(sam.email, "viewer");
   const again = person();
-  assert.deepEqual((await again("/api/invitations/preview", "POST", { token: back })).data, { email: sam.email, companyName: "Studio", companyId, role: "viewer", hasAccount: true, logo: null });
+  assert.deepEqual((await again("/api/invitations/preview", "POST", { token: back })).data, { email: sam.email, companyName: "Studio", companyId, role: "viewer", hasAccount: true, kind: "workspace", page: null, logo: null });
   assert.equal((await again("/api/auth/sign-in/email", "POST", { email: sam.email, password })).status, 403, "an invitation alone does not open the door");
   assert.equal((await again("/api/auth/sign-in/email", "POST", { email: sam.email, password: "wrong password here", inviteToken: back })).status, 401);
   assert.equal((await again("/api/auth/sign-in/email", "POST", { email: kim.email, password, inviteToken: back })).status, 403, "the invitation belongs to one email address");

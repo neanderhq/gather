@@ -7,6 +7,7 @@ test("page action visibility keeps viewers read-only while preserving editor and
   assert.deepEqual(visiblePageTreeActions("commenter"), ["open", "share"]);
   assert.ok(visiblePageTreeActions("editor").includes("duplicate"));
   assert.ok(visiblePageTreeActions("editor").includes("archive"));
+  assert.deepEqual([visiblePageTreeActions("viewer", true), visiblePageTreeActions("editor", true)], [["open"], ["open", "subpage", "rename"]], "a guest is not offered what the server refuses");
   assert.equal(canManageWorkspacePages("viewer"), false);
   assert.equal(canManageWorkspacePages("editor"), true);
   assert.equal(canManageWorkspacePages("admin"), true);

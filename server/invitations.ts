@@ -1,5 +1,6 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 
+export const invitationLifetime = 48 * 60 * 60 * 1000;
 export type WorkspaceRole = "admin" | "editor" | "viewer";
 
 export function isWorkspaceRole(value: unknown): value is WorkspaceRole {

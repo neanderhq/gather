@@ -124,7 +124,8 @@ test("sharing: page management, safe summaries and acknowledged audience changes
     assert.equal((await admin.request(`${route}/move-impact`, "POST", { parentId: equivalent })).data.changed, false, "different user/group entries with identical effective roles do not warn");
     const preview = await admin.request(`${route}/move-impact`, "POST", target);
     assert.equal(preview.status, 200); assert.equal(preview.data.changed, true, "mover remains editor but another member changes roles");
-    assert.deepEqual(Object.keys(preview.data).sort(), ["changed", "token"]);
+    assert.deepEqual(Object.keys(preview.data).sort(), ["changed", "differs", "gains", "loses", "token"]);
+    assert.deepEqual([preview.data.gains, preview.data.differs.map((person: any) => person.id)], [[], [editor.id]]);
     assert.equal((await admin.request(`${route}/move`, "POST", target)).status, 409);
     await setPage(destination, [userGrant(admin.id), groupGrant()]);
     assert.equal((await admin.request(`${route}/move`, "POST", { ...target, accessAcknowledgement: preview.data.token })).status, 409);
