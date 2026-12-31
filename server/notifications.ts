@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { and, desc, eq, inArray, isNull, lt, or, sql } from "drizzle-orm";
-import { companies, groupMembers, notifications, pages, user, managedEmailJobs } from "./schema.ts";
+import { and, desc, eq, inArray, isNull, lt, ne, or, sql } from "drizzle-orm";
+import { commentMessages, commentReactions, commentThreads, companies, groupMembers, notifications, pages, user, managedEmailJobs } from "./schema.ts";
 import { managedEmailLabel, processManagedEmail, stageManagedEmail } from "./managed-email.ts";
 import { json } from "./http.ts";
 import { effectiveRole, visibleRoles, type PageRole } from "./permissions.ts";
@@ -54,6 +54,25 @@ async function visibleNotifications(db: Db, companyId: string, userId: string) {
   const roles = await visibleRoles(db, companyId, userId);
   return rows.filter(row => !row.pageId || roles.has(row.pageId));
 }
+
+// Reactions to the caller's own comments, one line for each comment. They are not stored a second time: a reaction that is
+// taken back takes its line along. There is never an email about them.
+async function reactionNotices(db: Db, companyId: string, userId: string) {
+  const rows = await db.select({ messageId: commentReactions.messageId, userId: commentReactions.userId, emoji: commentReactions.emoji, createdAt: commentReactions.createdAt, seenAt: commentReactions.seenAt, threadId: commentThreads.id, pageId: commentThreads.pageId })
+    .from(commentReactions).innerJoin(commentMessages, and(eq(commentMessages.companyId, commentReactions.companyId), eq(commentMessages.id, commentReactions.messageId)))
+    .innerJoin(commentThreads, and(eq(commentThreads.companyId, commentMessages.companyId), eq(commentThreads.id, commentMessages.threadId)))
+    .where(and(eq(commentReactions.companyId, companyId), eq(commentMessages.authorId, userId), isNull(commentMessages.deletedAt), ne(commentReactions.userId, userId))).orderBy(desc(commentReactions.createdAt));
+  if (!rows.length) return [];
+  const roles = await visibleRoles(db, companyId, userId), comments = new Map<string, typeof rows>();
+  for (const row of rows) if (roles.has(row.pageId)) comments.set(row.messageId, [...comments.get(row.messageId) ?? [], row]);
+  return [...comments].map(([messageId, all]) => {
+    // With something new, the line tells only that.
+    const fresh = all.filter(row => !row.seenAt), told = fresh.length ? fresh : all;
+    return { id: messageId, messageId, threadId: told[0].threadId, pageId: told[0].pageId, people: [...new Set(told.map(row => row.userId))], emojis: [...new Set(told.map(row => row.emoji))], createdAt: told[0].createdAt, readAt: fresh.length ? null : all[0].seenAt };
+  });
+}
+const seen = (db: Db, companyId: string, messageIds: string[]) => db.update(commentReactions).set({ seenAt: new Date() })
+  .where(and(eq(commentReactions.companyId, companyId), inArray(commentReactions.messageId, messageIds), isNull(commentReactions.seenAt)));
 
 const notificationKey = (id: string) => "wiki-notification-" + id;
 
@@ -164,22 +183,29 @@ export async function notificationRoute({ db, method, companyId, userId, parts }
     await reviewDueNotifications(db, companyId, userId);
     await deliverPendingNotificationEmails(db, mail, origin, companyId, userId);
     const all = await visibleNotifications(db, companyId, userId);
-    const rows = all.slice(0, 100);
-    const pageIds = [...new Set(rows.map(row => row.pageId).filter((id): id is string => !!id))];
+    const reactions = await reactionNotices(db, companyId, userId);
+    const newest = [...all, ...reactions].sort((left, right) => right.createdAt.getTime() - left.createdAt.getTime()).slice(0, 100);
+    const pageIds = [...new Set(newest.map(row => row.pageId).filter((id): id is string => !!id))];
     const about = new Map(pageIds.length ? (await db.select({ id: pages.id, title: pages.title, icon: pages.icon }).from(pages)
       .where(and(eq(pages.companyId, companyId), inArray(pages.id, pageIds)))).map(row => [row.id, row]) : []);
-    const names = await memberNames(db, companyId);
+    const names = await memberNames(db, companyId), called = (id: string | null) => id ? names.get(id) ?? "Former member" : null;
+    // The comment it is about was written together with the notification, so both carry the same time.
+    const threadIds = [...new Set(newest.flatMap(row => row.threadId ?? []))];
+    const messages = new Map((threadIds.length ? await db.select({ id: commentMessages.id, threadId: commentMessages.threadId, createdAt: commentMessages.createdAt }).from(commentMessages)
+      .where(and(eq(commentMessages.companyId, companyId), inArray(commentMessages.threadId, threadIds))) : []).map(row => [`${row.threadId} ${row.createdAt.getTime()}`, row.id]));
+    const where = (pageId: string | null) => ({ pageId, pageTitle: pageId ? about.get(pageId)?.title ?? "" : null, pageIcon: about.get(pageId ?? "")?.icon ?? null });
     return json({
-      notifications: await Promise.all(rows.map(async row => ({ id: row.id, kind: row.kind, pageId: row.pageId, pageTitle: row.pageId ? about.get(row.pageId)?.title ?? "" : null, pageIcon: about.get(row.pageId ?? "")?.icon ?? null, threadId: row.threadId,
-        actorId: row.actorId, actorName: row.actorId ? names.get(row.actorId) ?? "Former member" : null, createdAt: row.createdAt, readAt: row.readAt,
-        ...await notificationEmailStatus(db, row, Boolean(mail.managed)) }))),
-      unread: all.filter(row => !row.readAt).length,
+      notifications: await Promise.all(newest.map(async row => "emojis" in row ? { id: row.id, kind: "reaction", ...where(row.pageId), threadId: row.threadId, messageId: row.messageId,
+        actorId: row.people[0], actorName: called(row.people[0]), others: row.people.length - 1, emojis: row.emojis.slice(0, 6), createdAt: row.createdAt, readAt: row.readAt, emailStatus: "not_applicable", emailError: null } : { id: row.id, kind: row.kind, ...where(row.pageId), threadId: row.threadId, messageId: messages.get(`${row.threadId} ${row.createdAt.getTime()}`) ?? null,
+        actorId: row.actorId, actorName: called(row.actorId), createdAt: row.createdAt, readAt: row.readAt,
+        ...await notificationEmailStatus(db, row, Boolean(mail.managed)) })),
+      unread: [...all, ...reactions].filter(row => !row.readAt).length,
     });
   }
   if (parts.length === 2 && parts[1] === "unread-count" && method === "GET") {
     await reviewDueNotifications(db, companyId, userId);
     await deliverPendingNotificationEmails(db, mail, origin, companyId, userId);
-    return json({ unread: (await visibleNotifications(db, companyId, userId)).filter(row => !row.readAt).length });
+    return json({ unread: [...await visibleNotifications(db, companyId, userId), ...await reactionNotices(db, companyId, userId)].filter(row => !row.readAt).length });
   }
   if (parts.length === 3 && parts[2] === "retry-email" && method === "POST") {
     const id = parts[1];
@@ -197,11 +223,14 @@ export async function notificationRoute({ db, method, companyId, userId, parts }
   if (parts.length === 2 && parts[1] === "read-all" && method === "POST") {
     const ids = (await visibleNotifications(db, companyId, userId)).filter(row => !row.readAt).map(row => row.id);
     if (ids.length) await db.update(notifications).set({ readAt: new Date() }).where(and(eq(notifications.companyId, companyId), eq(notifications.recipientId, userId), inArray(notifications.id, ids)));
+    const reacted = (await reactionNotices(db, companyId, userId)).filter(row => !row.readAt).map(row => row.id);
+    if (reacted.length) await seen(db, companyId, reacted);
     return json({ ok: true, unread: 0 });
   }
   if (parts.length === 3 && parts[2] === "read" && method === "POST") {
     const id = parts[1];
     if (!uuidPattern.test(id)) return notFound("Notification");
+    if ((await reactionNotices(db, companyId, userId)).some(row => row.id === id)) { await seen(db, companyId, [id]); return json({ ok: true }); }
     const visible = (await visibleNotifications(db, companyId, userId)).find(row => row.id === id) ?? notFound("Notification");
     if (!visible.readAt) await db.update(notifications).set({ readAt: new Date() })
       .where(and(eq(notifications.companyId, companyId), eq(notifications.recipientId, userId), eq(notifications.id, id), isNull(notifications.readAt)));

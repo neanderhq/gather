@@ -184,16 +184,17 @@ for (const replyInput of ["keyboard", "touch"]) test(`mobile tables and native c
     assert.ok((await teammateNotifications()).some((item: any) => item.kind === "mention" && item.pageId === pageId && item.threadId === thread.id));
 
     await page.locator(".bn-thread-mark").filter({ hasText: "policy" }).first().click();
-    const replyComposer = page.locator(".bn-thread-composer .bn-comment-editor .tiptap").last();
+    const replyComposer = page.locator(".pw-comment-window").getByRole("textbox", { name: "Reply" });
     await replyComposer.waitFor();
     await replyComposer.fill("Reply @QA");
     await page.getByRole("option", { name: /QA Reviewer qa-reviewer@example\.test/ }).waitFor();
     if (replyInput === "touch") await page.getByRole("option", { name: /QA Reviewer qa-reviewer@example\.test/ }).tap();
     else await replyComposer.press("Tab");
     assert.deepEqual(discardDialogs, [], "choosing a reply recipient preserves the draft");
-    assert.match(await replyComposer.innerText(), /Reply @qa-reviewer@example\.test/);
+    assert.match(await replyComposer.inputValue(), /Reply @qa-reviewer@example\.test/);
     assert.equal((await request(`${base}/${pageId}/comments`)).threads.find((item: any) => item.id === thread.id).messages.length, 1, "Tab selects the reply suggestion without submitting");
     await replyComposer.press("Enter");
+    await page.locator(".pw-comment-window .pw-replies").filter({ hasText: "Reply @qa-reviewer@example.test" }).waitFor();
     await seenInComments("Reply @qa-reviewer@example.test");
     const repliedThread = (await request(`${base}/${pageId}/comments`)).threads.find((item: any) => item.id === thread.id);
     assert.equal(repliedThread.messages[1].body, "Reply @qa-reviewer@example.test");
@@ -323,11 +324,32 @@ for (const replyInput of ["keyboard", "touch"]) test(`mobile tables and native c
     await assertTableContained(publicPage, ".table-wrap table");
     await page.goto(url);
     await page.locator('[aria-label="Page content"] .bn-thread-mark').first().click();
-    const protectedReply = page.locator('.bn-thread-composer .bn-comment-editor [contenteditable="true"]').last();
+    const protectedReply = page.locator(".pw-comment-window").getByRole("textbox", { name: "Reply" });
     await protectedReply.fill("Keep this unsaved reply");
     await page.getByRole("textbox", { name: "Page title", exact: true }).click();
-    assert.deepEqual(discardDialogs, ["Are you sure you want to discard this comment?"], "a real outside click still protects the draft");
-    assert.equal(await protectedReply.innerText(), "Keep this unsaved reply");
+    await protectedReply.waitFor({ state: "hidden" });
+    await page.waitForTimeout(500);
+    await page.locator('[aria-label="Page content"] .bn-thread-mark').first().click();
+    assert.equal(await protectedReply.inputValue(), "Keep this unsaved reply", "a reply that was not sent is still there");
+    assert.deepEqual(discardDialogs, []);
+    // A menu that opens from the window takes Escape first, and a reaction leaves the window open.
+    const windowed = page.locator(".pw-comment-window");
+    await windowed.getByRole("button", { name: "Add reaction" }).first().click();
+    await page.keyboard.press("Escape");
+    assert.equal(await windowed.count(), 1);
+    await windowed.getByRole("button", { name: "Add reaction" }).first().click();
+    await page.getByRole("button", { name: "Celebrate" }).click();
+    const pill = windowed.getByRole("button", { name: "🎉 1: You" });
+    await pill.waitFor();
+    assert.equal(await pill.getAttribute("aria-pressed"), "true");
+    await pill.click(); await pill.waitFor({ state: "detached" });
+    await page.keyboard.press("Escape"); await windowed.waitFor({ state: "hidden" });
+    await select("read");
+    await page.getByRole("button", { name: "Add comment", exact: true }).click();
+    const protectedComment = page.locator('.bn-thread .bn-comment-editor [contenteditable="true"]').last();
+    await protectedComment.fill("Keep this unsaved comment");
+    await page.locator('[aria-label="Page title"]').click();
+    assert.deepEqual(discardDialogs, ["Are you sure you want to discard this comment?"], "a real outside click still asks before a new comment is dropped");
     assert.deepEqual(failures, []);
 
     if (replyInput === "keyboard" && process.env.PAGES_TEST_DEVICE !== "android") {

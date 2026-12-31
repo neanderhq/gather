@@ -7,12 +7,12 @@ const own = '[data-ui="rail-toggle"], [data-picture-button], .bn-toolbar *';
 const visible = (node: Node): string => node instanceof Element
   ? node.matches('[aria-hidden="true"], .sr-only, svg') ? "" : [...node.childNodes].map(visible).join("") : node.textContent ?? "";
 
-/** The name of a button that shows only a picture. `data-hint` is a shorter one than the label for screen readers. */
+/** The name of a button that shows only a picture, or the whole date of a short time. `data-hint` is a shorter one than the label for screen readers. */
 function nameOf(button: HTMLElement) {
   if (button.matches(own) || (button.getAttribute("aria-haspopup") && button.dataset.state === "open")) return "";
   return button.dataset.hint ?? (visible(button).trim() ? "" : button.getAttribute("aria-label") ?? button.querySelector(".sr-only")?.textContent ?? "").trim();
 }
-const buttonAt = (target: EventTarget | null) => target instanceof Element ? target.closest<HTMLElement>('button, a[href], [role="button"]') : null;
+const buttonAt = (target: EventTarget | null) => target instanceof Element ? target.closest<HTMLElement>('button, a[href], [role="button"], time[data-hint]') : null;
 
 /** One hint for every button that shows only a picture, also in windows and menus. It stands once in the app and looks where
  *  the pointer and the keyboard are, so a button needs nothing but its label. Screen readers read that label and not this. */

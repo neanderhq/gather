@@ -2,10 +2,12 @@ import { BlockNoteSchema, defaultBlockSpecs, type BlockNoteEditor, type PartialB
 import { CommentsExtension } from "@blocknote/core/comments";
 import { FloatingComposerController, FloatingThreadController, useCreateBlockNote } from "@blocknote/react";
 import { BlockNoteView, ShadCNDefaultComponents } from "@blocknote/shadcn";
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps } from "react";
 import "@blocknote/shadcn/style.css";
 import type { Block } from "./pagesApi";
 import { commentsChanged, isInsideMentionPickerOrComposer, mentionQueryAt, mentionSuggestionKeyDisposition, type CollabApi, type MentionMember } from "./collabApi";
+import type { Member } from "./api";
+import { CommentThread, type Talk } from "./CommentThread";
 import { CommentAuth, commentSchema, ServerThreadStore } from "./commentStore";
 import { captureCommentSelection, documentWithAnchors, hydrateAnchors } from "./editorAnchors";
 import { Problem } from "./controls";
@@ -122,7 +124,7 @@ const useDark = () => useSyncExternalStore(onTheme, () => document.documentEleme
 export default function PageEditor({ content, editable, label, onChange, comments, uploadFile, outline = false, takeEarly }: {
   content: Block[]; editable: boolean; label: string;
   onChange?: (document: Block[]) => void;
-  comments?: { api: CollabApi; pageId: string; userId: string; canComment: boolean; prepare: () => Promise<void>; onCreated: () => void; onOpenCount?: (count: number) => void };
+  comments?: { api: CollabApi; pageId: string; userId: string; guest: boolean; members: Member[]; canComment: boolean; prepare: () => Promise<void>; onCreated: () => void; onOpenCount?: (count: number) => void };
   uploadFile?: (file: File) => Promise<string>;
   outline?: boolean;
   /** What was typed before the editor was there, and whether the keyboard is still in it. */
@@ -139,8 +141,11 @@ export default function PageEditor({ content, editable, label, onChange, comment
   const commentFloatingOptions = useMemo(() => ({ useDismissProps: {
     // The autocomplete is portalled beside the native composer. Choosing one
     // of its options belongs to that draft, rather than an outside click.
-    outsidePress: (event: MouseEvent) => !event.composedPath().some(element => element instanceof HTMLElement && element.classList.contains("pw-inline-mention-options") && element.dataset.pageId === comments?.pageId),
+    // The same holds for the menus and windows of a comment.
+    outsidePress: (event: MouseEvent) => !event.composedPath().some(element => element instanceof HTMLElement && ((element.classList.contains("pw-inline-mention-options") && element.dataset.pageId === comments?.pageId) || element.matches(aboveComment))),
   } }), [comments?.pageId]);
+  // Escape is for the menu or list in front first. The window itself listens below.
+  const threadFloatingOptions = useMemo(() => ({ useDismissProps: { ...commentFloatingOptions.useDismissProps, escapeKey: false } }), [commentFloatingOptions]);
   const store = useMemo(() => comments ? new ServerThreadStore(comments.api, comments.pageId, new CommentAuth(comments.userId, comments.canComment)) : undefined, [comments?.api, comments?.pageId, comments?.userId]);
   if (store) (store.auth as CommentAuth).writable = !!comments?.canComment;
   const editor = useCreateBlockNote({ schema, domAttributes: { editor: { "aria-label": label } }, initialContent: content.length ? content as unknown as Partial[] : undefined, uploadFile: editable ? uploadFile : undefined,
@@ -201,14 +206,8 @@ export default function PageEditor({ content, editable, label, onChange, comment
     const labelTables = () => element.querySelectorAll<HTMLElement>(".tableWrapper:not([tabindex])").forEach(wrapper => {
       wrapper.tabIndex = 0; wrapper.setAttribute("role", "region"); wrapper.setAttribute("aria-label", "Table");
     });
-    // The buttons of a comment beside the text have only an icon.
-    const labelComments = () => element.querySelectorAll<HTMLElement>(".bn-thread-comment button:not([aria-label])").forEach(button => {
-      const name = button.innerText.trim() || (button.hasAttribute("aria-haspopup") ? "More actions" : button.closest(".bn-resolved-thread") ? "Reopen" : "Resolve");
-      button.setAttribute("aria-label", name); button.title = name;
-    });
-    const label = () => { labelTables(); labelComments(); };
-    label();
-    const observer = new MutationObserver(label);
+    labelTables();
+    const observer = new MutationObserver(labelTables);
     observer.observe(element, { childList: true, subtree: true });
     return () => observer.disconnect();
   }, []);
@@ -245,13 +244,28 @@ export default function PageEditor({ content, editable, label, onChange, comment
     <BlockNoteView editor={editor} shadCNComponents={editorParts} editable={editable && ready} theme={dark ? "dark" : "light"} formattingToolbar={false} linkToolbar={false} sideMenu={false} comments={false} onChange={() => { if (ready && !hydrating.current) { const document = documentWithAnchors(editor); if (outline) setHeadings(pageHeadings(document)); current.current.onChange?.(document); } }}>
       {editable && ready && <EditorSideMenu/>}
       <PageEditorToolbars editable={editable && ready} canComment={!!comments?.canComment}/>
-      {comments?.canComment && <><FloatingComposerController floatingUIOptions={commentFloatingOptions}/><FloatingThreadController floatingUIOptions={commentFloatingOptions}/></>}
+      {comments?.canComment && <><FloatingComposerController floatingUIOptions={commentFloatingOptions}/><CommentWindowContext value={{ store: store!, talk: comments, close: () => { editor.getExtension(CommentsExtension)?.selectThread(undefined); editor.focus(); } }}><FloatingThreadController floatingUIOptions={threadFloatingOptions} floatingThread={CommentWindow}/></CommentWindowContext></>}
     </BlockNoteView>
   </div>;
 }
 
 // The menu for the text style starts at the left edge of its button, like every other menu here. The editor's own is centered below it.
 const TextStyleMenu = (props: ComponentProps<typeof ShadCNDefaultComponents.Select.SelectContent>) => <ShadCNDefaultComponents.Select.SelectContent {...props} align="start"/>;
+// What opens from a comment lies above it, and pressing there does not close it.
+const aboveComment = '[data-radix-popper-content-wrapper], .pw-mention-options, [data-icon-window], [role="alertdialog"], [data-slot$="-overlay"]';
+const CommentWindowContext = createContext<{ store: ServerThreadStore; talk: Talk; close: () => void } | null>(null);
+/** The conversation beside the marked words. A reply that is not sent yet stays when it closes. */
+function CommentWindow({ thread }: { thread: { id: string } }) {
+  const { store, talk, close } = useContext(CommentWindowContext)!, row = store.rows.find(item => item.id === thread.id), latest = useRef(close);
+  latest.current = close;
+  useEffect(() => {
+    // Whatever lies above has marked the key as used by now. The page's own text always does, without using it.
+    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape" && !event.isComposing && (!event.defaultPrevented || (event.target instanceof Element && event.target.closest(".bn-editor")))) { event.preventDefault(); latest.current(); } };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, []);
+  return row ? <div className="bn-thread pw-comment-window"><CommentThread thread={row} talk={talk} answering/></div> : null;
+}
 const editorParts = { Select: { ...ShadCNDefaultComponents.Select, SelectContent: TextStyleMenu } };
 
 function attachInlineMentionAutocomplete(root: HTMLElement, api: CollabApi, pageId: string) {

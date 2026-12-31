@@ -12,7 +12,7 @@ import { PageIcon } from "./page-icon";
 import { dayTime, EmptyState, LoadingRows, pageTitle } from "./shell";
 import { toast } from "./toast";
 
-const said: Record<Notification["kind"], (page: ReactNode) => ReactNode> = {
+const said: Record<Exclude<Notification["kind"], "reaction">, (page: ReactNode) => ReactNode> = {
   mention: page => <>mentioned you on {page}</>, comment: page => <>commented on {page}</>,
   access: page => <>changed who can open {page}</>, review_due: page => <>{page} is due for review</>,
 };
@@ -32,8 +32,9 @@ export function NotificationsDrawer({ api, feed, open, leave }: { api: CollabApi
   const beside = useSyncExternalStore(onBeside, () => matchMedia(besideWindow).matches), frame = useRef<HTMLDivElement>(null);
   const covers = (panel: Element | null) => !!panel && !!frame.current && panel.getBoundingClientRect().left < frame.current.offsetLeft + frame.current.offsetWidth;
   const entry = `a[href="${CSS.escape(nav.href("/inbox"))}"]`;
+  const about = (item: Notification) => item.pageId ? <strong>{item.pageIcon && <PageIcon icon={item.pageIcon}/>}{pageTitle(item.pageTitle)}</strong> : <strong>a page</strong>;
   const rows = (notifications ?? []).filter(item => show === "all" || !item.readAt);
-  const target = (item: Notification) => `${pagePath(item.pageId!)}${item.threadId ? `?thread=${encodeURIComponent(item.threadId)}` : ""}`;
+  const target = (item: Notification) => `${pagePath(item.pageId!)}${item.threadId ? `?thread=${encodeURIComponent(item.threadId)}${item.messageId ? `&comment=${encodeURIComponent(item.messageId)}` : ""}` : ""}`;
   const read = (item: Notification) => { if (!item.readAt) void feed.mutate(() => api.markNotificationRead(item.id)); };
   const again = (item: Notification) => void feed.mutate(async () => { const result = await api.retryNotificationEmail(item.id); toast(result.ok ? "Email sent." : result.emailError ?? "The email could not be sent.", { problem: !result.ok }); });
   const follow = (path: string) => { going.current = true; leave(path); };
@@ -63,9 +64,9 @@ export function NotificationsDrawer({ api, feed, open, leave }: { api: CollabApi
       <div data-drawer-body="" ref={body} tabIndex={-1} onScroll={({ currentTarget: list }) => { if (shown < rows.length && list.scrollHeight - list.scrollTop - list.clientHeight < 400) setShown(shown + STEP); }}>
         {error && <div className="px-6 py-4"><Problem retry={() => void feed.refresh()}>{error}</Problem></div>}
         {!notifications && !error && <LoadingRows label="Loading notifications"/>}
-        {notifications && !rows.length && !error && <EmptyState icon={<Bell/>} title="You’re all caught up">{show === "unread" && notifications.length ? "You have read everything." : "Mentions, comments, access changes and page reviews appear here."}</EmptyState>}
+        {notifications && !rows.length && !error && <EmptyState icon={<Bell/>} title="You’re all caught up">{show === "unread" && notifications.length ? "You have read everything." : "Mentions, comments, reactions, access changes and page reviews appear here."}</EmptyState>}
         {!!rows.length && <ul data-news-list="" aria-label="Notifications">{rows.slice(0, shown).map(item => {
-          const words = <><span data-news-words="">{item.actorName && item.kind !== "review_due" && <strong>{item.actorName} </strong>}{said[item.kind](item.pageId ? <strong>{item.pageIcon && <PageIcon icon={item.pageIcon}/>}{pageTitle(item.pageTitle)}</strong> : <strong>a page</strong>)}</span><time dateTime={item.createdAt}>{dayTime(item.createdAt)}</time></>;
+          const words = <><span data-news-words="">{item.actorName && item.kind !== "review_due" && <strong>{item.actorName} </strong>}{item.kind === "reaction" ? <>{!!item.others && `and ${item.others} ${item.others === 1 ? "other" : "others"} `}reacted {item.emojis?.join(" ")} to your comment on {about(item)}</> : said[item.kind](about(item))}</span><time dateTime={item.createdAt}>{dayTime(item.createdAt)}</time></>;
           return <li key={item.id} data-unread={!item.readAt || undefined}>
             <InitialsAvatar id={item.actorId} name={item.actorName}/>
             <div className="min-w-0 flex-1">

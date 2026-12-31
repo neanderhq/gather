@@ -1,16 +1,19 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, eq, inArray } from "drizzle-orm";
-import { commentMessages, commentThreads, memberships, pages, user, type CommentAnchor } from "./schema.ts";
+import { and, asc, eq, inArray, isNull } from "drizzle-orm";
+import { commentMessages, commentReactions, commentThreads, memberships, notifications, pages, user, type CommentAnchor } from "./schema.ts";
 import { bodyOf, fail, json } from "./http.ts";
 import { memberNames, notFound, pageAccess, plainText, uuidPattern, type Db, type RouteContext } from "./access.ts";
 import { anchorPlacement, blockTexts, preserveNativeRanges, resolveAnchor } from "./anchors.ts";
 import { recordActivity } from "./activity.ts";
 import { notify } from "./notifications.ts";
 import { inWorkspace, visibleRoles } from "./permissions.ts";
+import { cleanIcon } from "./page-icon.ts";
 
 // Page and inline comments under pages/:id/comments. Viewers read; commenters and editors write, reply, resolve and reopen.
 // People edit and delete only their own messages, administrators too. Deleting keeps the thread.
-const maxBody = 5_000;
+// A thread is a comment and its replies in order, one level deep. A reply to a reply belongs to the same thread.
+// Whoever may comment may also react with emojis: one per person and emoji, and only while the thread is open.
+const maxBody = 5_000, maxEmojis = 40;
 
 function anchorOf(value: unknown): CommentAnchor {
   const source = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
@@ -80,10 +83,18 @@ async function notifyForMessage(db: Db, companyId: string, pageId: string, threa
   await notify(db, companyId, { recipients: participants, kind: "comment", pageId, actorId, threadId });
 }
 
-async function list(db: Db, companyId: string, pageId: string, content: unknown) {
+// In the order in which each emoji was first used.
+const byEmoji = (rows: (typeof commentReactions.$inferSelect)[]) => [...new Set(rows.map(row => row.emoji))].map(emoji => [emoji, rows.filter(row => row.emoji === emoji)] as const);
+
+async function list(db: Db, companyId: string, userId: string, pageId: string, content: unknown) {
   const threads = await db.select().from(commentThreads).where(and(eq(commentThreads.companyId, companyId), eq(commentThreads.pageId, pageId))).orderBy(asc(commentThreads.createdAt));
   const messages = threads.length ? await db.select().from(commentMessages)
     .where(and(eq(commentMessages.companyId, companyId), inArray(commentMessages.threadId, threads.map(thread => thread.id)))).orderBy(asc(commentMessages.createdAt)) : [];
+  const reactions = messages.length ? await db.select().from(commentReactions)
+    .where(and(eq(commentReactions.companyId, companyId), inArray(commentReactions.messageId, messages.map(message => message.id)))).orderBy(asc(commentReactions.createdAt), asc(commentReactions.userId)) : [];
+  // A comment and the notification about it are written together, so they carry the same time.
+  const unread = new Set(threads.length ? (await db.select({ threadId: notifications.threadId, createdAt: notifications.createdAt }).from(notifications)
+    .where(and(eq(notifications.companyId, companyId), eq(notifications.recipientId, userId), eq(notifications.pageId, pageId), isNull(notifications.readAt)))).map(row => `${row.threadId} ${row.createdAt.getTime()}`) : []);
   const names = await memberNames(db, companyId);
   const name = (id: string | null) => id ? names.get(id) ?? "Former member" : null;
   return threads.map(thread => ({
@@ -95,6 +106,9 @@ async function list(db: Db, companyId: string, pageId: string, content: unknown)
       id: message.id, authorId: message.authorId, authorName: name(message.authorId), createdAt: message.createdAt, editedAt: message.editedAt,
       deleted: !!message.deletedAt, body: message.deletedAt ? "" : message.body,
       mentions: message.deletedAt ? [] : message.mentions.map(id => ({ userId: id, name: name(id) })),
+      unread: unread.has(`${message.threadId} ${message.createdAt.getTime()}`),
+      reactions: message.deletedAt ? [] : byEmoji(reactions.filter(reaction => reaction.messageId === message.id))
+        .map(([emoji, rows]) => ({ emoji, people: rows.map(row => ({ userId: row.userId, name: name(row.userId) })) })),
     })),
   }));
 }
@@ -113,7 +127,7 @@ async function withoutAddresses(db: Db, companyId: string, threads: Awaited<Retu
 }
 
 // GET/POST pages/:id/comments, POST pages/:id/comments/:threadId/(replies|resolve|reopen),
-// PATCH/DELETE pages/:id/comments/:threadId/messages/:messageId
+// PATCH/DELETE pages/:id/comments/:threadId/messages/:messageId, PUT pages/:id/comments/:threadId/messages/:messageId/reactions
 export async function commentRoute({ db, request, method, companyId, userId, guest, parts }: RouteContext, pageId: string) {
   const [, , , threadId, action, messageId] = parts;
   if (parts.length === 4 && threadId === "mentions" && method === "GET") {
@@ -138,7 +152,7 @@ export async function commentRoute({ db, request, method, companyId, userId, gue
   }
   if (parts.length === 3 && method === "GET") {
     const { page } = await pageAccess(db, companyId, userId, pageId, "viewer");
-    const threads = await list(db, companyId, pageId, page.content);
+    const threads = await list(db, companyId, userId, pageId, page.content);
     return json({ threads: guest ? await withoutAddresses(db, companyId, threads) : threads });
   }
   if (parts.length === 3 && method === "POST") {
@@ -184,6 +198,25 @@ export async function commentRoute({ db, request, method, companyId, userId, gue
     });
     return json(result ?? { ok: true });
   }
+  if (parts.length === 7 && action === "messages" && parts[6] === "reactions" && method === "PUT") {
+    const { emoji, on } = await bodyOf(request), sign = cleanIcon(emoji);
+    if (!sign || sign.startsWith("icon:") || typeof on !== "boolean") return fail(400, "Choose one emoji.");
+    await db.transaction(async tx => {
+      await pageAccess(tx, companyId, userId, pageId, "commenter");
+      const thread = await threadFor(tx, companyId, pageId, threadId);
+      if (!messageId || !uuidPattern.test(messageId)) notFound("Comment");
+      // Held, so that the comment is not deleted meanwhile.
+      const [message] = await tx.select().from(commentMessages).where(and(eq(commentMessages.companyId, companyId), eq(commentMessages.threadId, thread.id), eq(commentMessages.id, messageId))).for("update");
+      if (!message || message.deletedAt) return notFound("Comment");
+      const all = and(eq(commentReactions.companyId, companyId), eq(commentReactions.messageId, message.id));
+      if (!on) { await tx.delete(commentReactions).where(and(all, eq(commentReactions.userId, userId), eq(commentReactions.emoji, sign))); return; }
+      if (thread.resolvedAt) fail(409, "This conversation is resolved. Reopen it to react.");
+      const used = await tx.selectDistinct({ emoji: commentReactions.emoji }).from(commentReactions).where(all);
+      if (used.length >= maxEmojis && !used.some(row => row.emoji === sign)) fail(409, "This comment has enough different emojis.");
+      await tx.insert(commentReactions).values({ companyId, messageId: message.id, userId, emoji: sign }).onConflictDoNothing();
+    });
+    return json({ ok: true });
+  }
   if (parts.length === 6 && action === "messages" && (method === "PATCH" || method === "DELETE")) {
     const body = method === "PATCH" ? await bodyOf(request) : {};
     const text = method === "PATCH" ? plainText(body.body, "body", maxBody) : "";
@@ -197,6 +230,7 @@ export async function commentRoute({ db, request, method, companyId, userId, gue
       if (method === "DELETE") {
         if (message.authorId !== userId) fail(403, "You can only delete your own comments.");
         await tx.update(commentMessages).set({ body: "", mentions: [], deletedAt: new Date() }).where(where);
+        await tx.delete(commentReactions).where(and(eq(commentReactions.companyId, companyId), eq(commentReactions.messageId, message.id)));
         return;
       }
       if (message.authorId !== userId) fail(403, "You can only edit your own comments.");

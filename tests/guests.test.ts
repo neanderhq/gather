@@ -120,6 +120,8 @@ test("a guest sees the shared page and what is inside it, and nothing else at an
       for (const other of [admin, editor, person]) if (other !== author) {
         assert.equal((await other.request(message, "DELETE")).status, 403, `${role}: somebody else's comment stays`);
         const may = other !== person || can("commenter");
+        const react = (emoji: string, on = true) => other.request(`${message}/reactions`, "PUT", { emoji, on });
+        assert.equal((await react("👍")).status, may ? 200 : 403, "whoever may comment may react");
         for (const step of ["resolve", "reopen"]) assert.equal((await other.request(`${comments}/${id}/${step}`, "POST", {})).status, may ? 200 : 403);
       }
       assert.equal((await author.request(message, "DELETE")).status, 200);
