@@ -28,7 +28,7 @@
   "dependencies": {
     "@aws-sdk/client-scheduler": "3.1181.0",
     "@aws-sdk/credential-provider-node": "3.972.99",
-    "@blocknote/core": "0.57.0",
+    "@blocknote/core": "0.57.1",
     "@blocknote/react": "0.57.0",
     "@blocknote/shadcn": "0.57.0",
     "@electric-sql/pglite": "0.6.1",
